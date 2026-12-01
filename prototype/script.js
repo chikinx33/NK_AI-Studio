@@ -2727,6 +2727,12 @@
         adminCardBtn.classList.toggle('hidden', !showMaster);
       }
 
+      // AI 뮤직: 다듬는 동안 마스터에게만 노출
+      const aiMusicIcon = document.getElementById('ai-music-icon');
+      if (aiMusicIcon) {
+        aiMusicIcon.classList.toggle('hidden', !(loggedIn && NK.auth && NK.auth.isMaster && NK.auth.isMaster()));
+      }
+
       // AI 기업(회사) 버튼 — 'ai_company' 권한이 있는 로그인 사용자에게만 노출
       const aiCompanyBtn = document.getElementById('ai-company-btn');
       if (aiCompanyBtn) {
