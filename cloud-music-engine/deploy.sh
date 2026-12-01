@@ -29,7 +29,7 @@ gcloud builds submit "$DIR" --project "$PROJECT" --region "$REGION" --tag "$IMAG
 # Git Bash 가 /models 를 윈도우 경로로 바꾸지 않게 이 인자만 뺀다
 MSYS2_ARG_CONV_EXCL="volume=" gcloud run jobs deploy "$JOB" --project "$PROJECT" --region "$REGION" --image "$IMAGE" \
   --gpu 1 --gpu-type nvidia-l4 --no-gpu-zonal-redundancy --cpu 4 --memory 16Gi \
-  --tasks 1 --parallelism 1 --max-retries 0 --task-timeout 1200 --service-account "$SA" \
+  --tasks 1 --parallelism 1 --max-retries 0 --task-timeout 1200 --service-account "$SA" --set-env-vars "NK_MODELS_BUCKET=$BUCKET" \
   --add-volume "name=models,type=cloud-storage,bucket=$BUCKET,readonly=true" --add-volume-mount "volume=models,mount-path=/models"
 # 사이트 계정은 이 작업만 '재정의해 실행'할 수 있다
 gcloud run jobs add-iam-policy-binding "$JOB" --project "$PROJECT" --region "$REGION" \
