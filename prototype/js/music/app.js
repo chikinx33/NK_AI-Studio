@@ -752,7 +752,7 @@
   }
 
   /* ── 고르기와 끌기 ── */
-  function drawAll() { drawTL(); drawDock(); drawPanel(); }
+  function drawAll() { drawTL(); drawPanel(); drawDock(); }
   function selTrk(id) {
     if (S.pv) endPv();
     S.tr = id;

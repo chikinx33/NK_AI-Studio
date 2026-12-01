@@ -243,7 +243,7 @@
       const top = hi - (o.chords ? 20 : 2) - (anyMark ? 24 : 0), H = lo + (lyric ? big + 6 : 4) - top;
       svg.setAttribute('viewBox', `0 ${top} ${W} ${H}`);
       if (o.fluid) { svg.removeAttribute('width'); svg.removeAttribute('height'); svg.style.width = '100%'; svg.style.height = 'auto'; }
-      else svg.setAttribute('height', H);
+      else { svg.setAttribute('height', H); svg.style.height = H + 'px'; }
     }
   }
 
