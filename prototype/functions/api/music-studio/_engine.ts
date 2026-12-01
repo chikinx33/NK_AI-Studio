@@ -6,7 +6,7 @@ import { runCloudRunJob } from "../agent/_motion-cloud";
 
 type SqlFn = (sql: string, params?: any[]) => Promise<any[]>;
 
-export const MUSIC_JOB = "projects/arboreal-lane-477616-d4/locations/us-central1/jobs/nk-music-engine";
+export const MUSIC_JOB = "projects/arboreal-lane-477616-d4/locations/asia-southeast1/jobs/nk-music-engine";
 // 작업 제한 20분 + GPU 를 기다리는 시간
 const TOKEN_TTL_SEC = 60 * 60;
 // 작업은 30초마다 살아 있다고 알린다. GPU 자리를 기다리는 동안은 보고가 없다.

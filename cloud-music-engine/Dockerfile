@@ -1,5 +1,6 @@
 # 뮤직 엔진(Cloud Run Jobs nk-music-engine, L4 GPU). ACE-Step 1.5(MIT) 코드만 굽고, 가중치는 버킷을 읽기 전용으로 붙여 쓴다.
-FROM nvidia/cuda:12.8.1-base-ubuntu22.04
+# CUDA 는 파이썬 torch 묶음에, 드라이버는 Cloud Run 에 들어 있다
+FROM ubuntu:22.04
 ARG ACESTEP_COMMIT=ca1e85fe9430179831e6bc6be790c332190a3866
 
 RUN apt-get update \

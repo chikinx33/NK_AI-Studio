@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # 뮤직 엔진 굽기·배포: bash cloud-music-engine/deploy.sh (가중치를 채울 때만 --models 를 붙인다)
-# L4 GPU 는 us-central1 을 쓴다(서울에는 없음). 작업이 떠 있는 동안만 과금되고 쉴 때는 0 이다.
+# L4 GPU 는 싱가포르를 쓴다(서울에는 없고, us-central1 은 이 프로젝트에 할당이 없다. 2026-12-02 확인). 작업이 떠 있는 동안만 과금되고 쉴 때는 0 이다.
 set -euo pipefail
 PROJECT=arboreal-lane-477616-d4
-REGION=us-central1
+REGION=asia-southeast1
 REPO=nk-music
 JOB=nk-music-engine
-BUCKET="nk-music-models-${PROJECT}"
+BUCKET="nk-music-models-sg-${PROJECT}"
 SA="nk-music-engine@${PROJECT}.iam.gserviceaccount.com"
 DIR="$(cd "$(dirname "$0")" && pwd)"
 TAG="$(git -C "$DIR" rev-parse --short HEAD)-$(date +%Y%m%d%H%M%S)"
@@ -26,7 +26,8 @@ if [ "${1:-}" = "--models" ]; then
 fi
 
 gcloud builds submit "$DIR" --project "$PROJECT" --region "$REGION" --tag "$IMAGE" --timeout 3600
-gcloud run jobs deploy "$JOB" --project "$PROJECT" --region "$REGION" --image "$IMAGE" \
+# Git Bash 가 /models 를 윈도우 경로로 바꾸지 않게 이 인자만 뺀다
+MSYS2_ARG_CONV_EXCL="volume=" gcloud run jobs deploy "$JOB" --project "$PROJECT" --region "$REGION" --image "$IMAGE" \
   --gpu 1 --gpu-type nvidia-l4 --no-gpu-zonal-redundancy --cpu 4 --memory 16Gi \
   --tasks 1 --parallelism 1 --max-retries 0 --task-timeout 1200 --service-account "$SA" \
   --add-volume "name=models,type=cloud-storage,bucket=$BUCKET,readonly=true" --add-volume-mount "volume=models,mount-path=/models"
