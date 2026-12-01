@@ -88,7 +88,8 @@ test("사이트 → Cloud Run Jobs: 고정된 작업 하나를 위임 토큰·�
   const source = read("prototype/functions/api/agent/_motion-cloud.ts");
   assert.equal(cloud.MOTION_CLOUD_JOBS.prep, "projects/arboreal-lane-477616-d4/locations/us-central1/jobs/nk-motion-prep");
   assert.equal(cloud.MOTION_CLOUD_JOBS.render, "projects/arboreal-lane-477616-d4/locations/us-central1/jobs/nk-motion-render");
-  assert.match(source, /https:\/\/run\.googleapis\.com\/v2\/\$\{MOTION_CLOUD_JOBS\[args\.job\]\}:run/);
+  assert.match(source, /https:\/\/run\.googleapis\.com\/v2\/\$\{jobPath\}:run/);
+  assert.match(source, /runCloudRunJob\(env, MOTION_CLOUD_JOBS\[args\.job\], args\)/);
   // 기다림이 긴 기획·감독은 작은 작업, AI 없이 바꾼 장면 코드만 바로 렌더 작업
   assert.match(source, /const job = args\.value\.mode === "render" \? "render" : "prep";/);
   assert.match(source, /runMotionCloudJob\(env, \{ job: "render", runId: String\(run\.id\), token, origin \}\)/, "넘겨받으면 렌더 작업");

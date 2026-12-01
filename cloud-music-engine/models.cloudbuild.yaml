@@ -1,0 +1,19 @@
+# 가중치(약 15GB)를 공식 저장소에서 받아 버킷에 넣는다. PC 를 거치지 않는다.
+steps:
+  - name: python:3.11-slim
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -e
+        pip install -q "huggingface_hub>=0.30,<1"
+        huggingface-cli download ACE-Step/Ace-Step1.5 --local-dir /workspace/m
+        huggingface-cli download ACE-Step/acestep-v15-base --local-dir /workspace/m/acestep-v15-base
+        find /workspace/m -name .cache -prune -exec rm -rf {} +
+        du -sh /workspace/m
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args: [storage, rsync, --recursive, /workspace/m, "gs://${_BUCKET}"]
+timeout: 3600s
+options:
+  diskSizeGb: 100

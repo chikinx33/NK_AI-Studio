@@ -122,13 +122,18 @@ export function normalizeMotionCloudStart(body: any): { ok: true; value: { mode:
 
 // Cloud Run Jobs 실행: 사이트 서비스 계정(imagen-worker)은 이 작업 하나에만 '재정의해 실행' 권한이 있다.
 export async function runMotionCloudJob(env: any, args: { job: keyof typeof MOTION_CLOUD_JOBS; runId: string; token: string; origin: string }) {
+  return runCloudRunJob(env, MOTION_CLOUD_JOBS[args.job], args);
+}
+
+// 뮤직 엔진(music-studio)도 같은 방식으로 실행한다
+export async function runCloudRunJob(env: any, jobPath: string, args: { runId: string; token: string; origin: string }) {
   const gcs = resolveGcsEnv(env);
   const accessToken = await getGoogleAccessToken({
     clientEmail: gcs.clientEmail,
     privateKeyPem: gcs.privateKeyRaw,
     scope: "https://www.googleapis.com/auth/cloud-platform",
   });
-  const response = await fetch(`https://run.googleapis.com/v2/${MOTION_CLOUD_JOBS[args.job]}:run`, {
+  const response = await fetch(`https://run.googleapis.com/v2/${jobPath}:run`, {
     method: "POST",
     headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
     body: JSON.stringify({
