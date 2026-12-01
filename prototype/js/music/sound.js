@@ -5,7 +5,7 @@
   const VER = 1;
   const PACK = { guitar: 'guitar', keys: 'piano', bass: 'bass', drums: 'drums' };
   const DECODE_RATE = 32000;
-  const LEVEL = { guitar: 0.9, keys: 0.85, bass: 0.95, drums: 0.85, vocal: 0.2, synth: 0.075 };
+  const LEVEL = { guitar: 0.9, keys: 0.85, bass: 1.2, drums: 0.85, vocal: 0.28, synth: 0.075 };
   const RELEASE = { guitar: 0.12, keys: 0.22, bass: 0.09 };
   const CHOKE = { 42: 46, 46: 46 };
   const loading = {};
@@ -45,7 +45,11 @@
     const master = ctx.createGain();
     master.gain.value = 0.8;
     master.connect(comp);
-    comp.connect(ctx.destination);
+    // 소리가 겹쳐도 깨지지 않게 마지막에 한 번 더 누른다
+    const lim = ctx.createDynamicsCompressor();
+    lim.threshold.value = -5; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.1;
+    comp.connect(lim);
+    lim.connect(ctx.destination);
     const verb = ctx.createConvolver();
     const L = Math.floor(ctx.sampleRate * 1.7);
     const ir = ctx.createBuffer(2, L, ctx.sampleRate);

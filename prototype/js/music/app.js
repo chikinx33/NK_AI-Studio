@@ -260,7 +260,11 @@
         e.style.left = KW + o * CW + 'px';
       } else if (e) e.remove();
     }
-    $$('.sing p').forEach((p) => p.classList.toggle('now', s >= +p.dataset.a && s < +p.dataset.z));
+    $$('.sing p').forEach((p) => {
+      const on = s >= +p.dataset.a && s < +p.dataset.z;
+      if (on && !p.classList.contains('now')) p.parentNode.scrollTop = p.offsetTop - (p.parentNode.clientHeight - p.offsetHeight) / 2;
+      p.classList.toggle('now', on);
+    });
   }
   function frame() {
     if (!P.on) return;
@@ -296,7 +300,10 @@
       S.song.regs.push(r);
       made = true;
     }
-    S.rg = r.id;
+    if (S.rg !== r.id) {
+      S.rg = r.id;
+      $$('.rg.sel').forEach((e) => e.classList.remove('sel'));
+    }
     const s = step - r.b * N;
     r.notes = r.notes.filter((n) => !(n.p === p && n.s === s));
     r.notes.forEach((n) => { if (n.p === p && n.s < s && n.s + n.d > s) n.d = s - n.s; });
@@ -1494,6 +1501,8 @@
       return;
     }
     shell();
+    // 연주 화면 그림을 미리 받아 둔다(처음 열 때 빈 판이 보이지 않게)
+    ['guitar', 'bass', 'drums'].forEach((n) => { new Image().src = `images/music/${n}.jpg`; });
     const id = new URLSearchParams(location.search).get('id');
     (id ? openId(id) : Promise.resolve(false)).then((ok) => { if (!ok) home(); });
     if (document.fonts) document.fonts.ready.then(() => { if (S.song && !$('#ov').firstChild) drawScore(); });

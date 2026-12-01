@@ -118,21 +118,19 @@
         return [Math.max(20, ...ls.map((l) => (l - hi) * 5 + 12)), Math.max(12, ...ls.map((l) => (lo - l) * 5 + 10))];
       });
       const anyMark = Object.keys(marks).some((b) => +b >= first && +b < last);
-      const label = (o.chords ? 18 : 0) + (anyMark ? 22 : 0);
-      const tops = [];
-      let y = label + pads[0][0] + 4;
+      // 넉넉히 띄워 그린 뒤, 실제로 그려진 음표에 맞춰 글자를 놓고 남는 곳을 자른다
+      const tops = [], texts = [];
+      let y = 160;
       staves.forEach((s, i) => { tops.push(y); y += 40 + pads[i][1] + (staves[i + 1] ? pads[i + 1][0] : 0); });
       const lyric = o.lyrics !== false && staves[0].ev.some((e) => e.l);
-      const H = y + (lyric ? big + 10 : 6);
+      let hi = tops[0] - 14, lo = tops[tops.length - 1] + 54;
       const box = document.createElement('div');
       box.className = 'sys';
       el.append(box);
       const r = new V.Renderer(box, V.Renderer.Backends.SVG);
-      r.resize(W, H);
+      r.resize(W, y + 160);
       const x = r.getContext();
       const svg = box.firstChild;
-      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-      if (o.fluid) { svg.removeAttribute('width'); svg.removeAttribute('height'); svg.style.width = '100%'; svg.style.height = 'auto'; }
 
       for (let b = first; b < last; b++) {
         const ci = b - first;
@@ -192,6 +190,12 @@
           v.vo.draw(x, svs[i]);
           v.beams.forEach((z) => z.setContext(x).draw());
           v.es.forEach((e) => {
+            if (!e.rest) {
+              const ys = e.v.getYs(), gap = e.tie ? 12 : 7;
+              if (e.v.getDuration() !== 'w') { const st = e.v.getStemExtents(); ys.push(st.topY, st.baseY); }
+              hi = Math.min(hi, Math.min(...ys) - gap - (drum && e.ns.some((n) => n.p === 46) ? 12 : 0));
+              lo = Math.max(lo, Math.max(...ys) + gap);
+            }
             const p = prev[i];
             if (p && !e.rest) {
               const idx = e.v.getKeys().map((_, k) => k);
@@ -207,17 +211,17 @@
         });
         // 구간 이름, 코드, 가사
         const left = ci ? xx + 4 : nx0 - 4;
-        x.save();
-        if (marks[b]) {
+        if (marks[b]) texts.push(() => {
+          const top = hi - (o.chords ? 42 : 24);
           x.setFont(TEXT, 13, 'bold');
           const w = x.measureText(marks[b]).width;
           x.setFillStyle('#191919');
-          x.fillText(marks[b], left + 7, 16);
+          x.fillText(marks[b], left + 7, top + 16);
           const rc = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-          Object.entries({ x: left, y: 1.5, width: w + 14, height: 20, rx: 4, fill: 'none', stroke: '#191919', 'stroke-width': 1.2 }).forEach(([k, v]) => rc.setAttribute(k, v));
+          Object.entries({ x: left, y: top + 1.5, width: w + 14, height: 20, rx: 4, fill: 'none', stroke: '#191919', 'stroke-width': 1.2 }).forEach(([k, v]) => rc.setAttribute(k, v));
           svg.append(rc);
-        }
-        if (o.chords && o.chords[b]) {
+        });
+        if (o.chords && o.chords[b]) texts.push(() => {
           x.setFont('"Space Grotesk", Arial, sans-serif', 14, 'bold');
           C.moveChord(o.chords[b], o.tp || 0, key).split(' ').forEach((t, k) => {
             let cx = left;
@@ -225,15 +229,21 @@
               const hit = voices[0].es.find((e) => e.s % meter.bar === meter.half && !e.full);
               cx = hit ? hit.v.getAbsoluteX() - 2 : nx0 + (xx + (ci ? bw : bw + head) - nx0) * (meter.half / meter.bar);
             }
-            x.fillText(t, cx, tops[0] - pads[0][0] - 2);
+            x.fillText(t, cx, hi - 5);
           });
-        }
-        if (lyric) {
+        });
+        if (lyric) texts.push(() => {
           x.setFont(TEXT, big, '500');
-          voices[0].es.forEach((e) => { if (e.l) x.fillText(e.l, e.v.getAbsoluteX() + 5 - x.measureText(e.l).width / 2, y + big - 2); });
-        }
-        x.restore();
+          voices[0].es.forEach((e) => { if (e.l) x.fillText(e.l, e.v.getAbsoluteX() + 5 - x.measureText(e.l).width / 2, lo + big - 2); });
+        });
       }
+      x.save();
+      texts.forEach((f) => f());
+      x.restore();
+      const top = hi - (o.chords ? 20 : 2) - (anyMark ? 24 : 0), H = lo + (lyric ? big + 6 : 4) - top;
+      svg.setAttribute('viewBox', `0 ${top} ${W} ${H}`);
+      if (o.fluid) { svg.removeAttribute('width'); svg.removeAttribute('height'); svg.style.width = '100%'; svg.style.height = 'auto'; }
+      else svg.setAttribute('height', H);
     }
   }
 
