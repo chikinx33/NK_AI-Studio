@@ -8,7 +8,9 @@ import { resolveGcsEnv as resolveCompanyGcsEnv } from "../_shared/gcs.js";
 import { describeSettingsForAgent } from "../_shared/agent-settings-view.js";
 import { requireWritePath, prefixWithCreatedFolder } from "../_shared/company-file-path.js";
 import { buildAiVideoProjectPrefix as buildCompanyProjectPrefix, buildUserRoot } from "../_shared/storage";
-import { chatAttachmentUserPrefix } from "../_shared/media-access";
+import { chatAttachmentUserPrefix, authorizeGcsRead } from "../_shared/media-access";
+import { getGoogleAccessToken as getGcsAccessToken } from "../_shared/gcs.js";
+import { DEFAULT_FAVORITE_ICON_DATA_URL, FAVORITE_ICON_MAX_DATA_URL, normalizeFavoriteUrl, resolveFavoriteCategory, sanitizeCategoryNames as sanitizeFavoriteCategoryNames, firstFreeFavoriteSlot, findFavorites, compactFavorites, compactFavorite, newFavoriteId } from "../_shared/favorites-core.js";
 import { copyGcsObject, readMp4Meta, statGcsObject } from "../_shared/media-ingest";
 import { appendPublishRecords, buildPublishRow, setDeployingStep, updatePublishRowStatus } from "../_shared/publish-records";
 import { enqueueScheduledPost } from "../_shared/sns-schedule";
@@ -8030,21 +8032,217 @@ async function runProfileSaveTool(input: any, ctx: ToolContext): Promise<any> {
   return { kind: "profile_save", saved: true, objectName: data?.objectName || "" };
 }
 
-/** 즐겨찾기 조회: /api/userdata/favorites/get. read. */
-async function runFavoritesGetTool(_input: any, ctx: ToolContext): Promise<any> {
+// ── 런처 즐겨찾기 ────────────────────────────────────────────────────────────
+// "~ 사이트를 ~ 카테고리에 추가해줘" · "~ 아이콘 갱신해줘" · "이 그림을 ~ 아이콘으로" · "~ 지워줘" 를 싱크가 한다.
+// 전엔 조회가 아이콘 그림 데이터(base64)까지 통째로 돌려주고, 저장은 '전체 목록 덮어쓰기'뿐이라 모델이 목록을
+// 다시 써 보내다 아이콘이 날아갈 수 있었다. 이제 항목 하나씩 서버에서 읽고-고치고-쓴다(아이콘은 서버가 채운다).
+
+async function loadFavoritesData(ctx: ToolContext): Promise<{ items: any[]; categoryNames: string[]; themePresets: any }> {
   const data = await callInternalJson(ctx, "/api/userdata/favorites/get");
   const d = data?.data ?? {};
-  return { kind: "favorites_get", items: Array.isArray(d.items) ? d.items : [], categoryNames: d.categoryNames, themePresets: d.themePresets };
+  return {
+    items: Array.isArray(d.items) ? d.items : [],
+    categoryNames: sanitizeFavoriteCategoryNames(d.categoryNames),
+    themePresets: d.themePresets,
+  };
 }
 
-/** 즐겨찾기 저장: /api/userdata/favorites/save. 변경 → 승인 게이트. (전체 대체이므로 items 필수) */
+async function storeFavoritesData(ctx: ToolContext, fav: { items: any[]; categoryNames: string[]; themePresets: any }): Promise<void> {
+  await callInternalJson(ctx, "/api/userdata/favorites/save", {
+    body: { items: fav.items, categoryNames: fav.categoryNames, themePresets: fav.themePresets },
+  });
+}
+
+function favoriteCategoryOrThrow(fav: { categoryNames: string[] }, raw: any): number {
+  const idx = resolveFavoriteCategory(fav.categoryNames, raw);
+  if (idx < 0) {
+    throw new Error(`'${String(raw || "").trim()}' 카테고리를 찾지 못했어요. 지금 카테고리: ${fav.categoryNames.map((n, i) => `${i + 1}.${n}`).join(", ")} — 이 중에서 고르거나, 카테고리 이름을 먼저 바꿔 달라고 해 주세요.`);
+  }
+  return idx;
+}
+
+/** 이름·주소로 항목 하나를 찾는다. 없거나 여럿이면 후보를 보여 주며 멈춘다. */
+function favoriteTargetOrThrow(fav: { items: any[]; categoryNames: string[] }, raw: any): any {
+  const q = String(raw || "").trim();
+  if (!q) throw new Error("어느 즐겨찾기인지 이름이나 주소(target)를 알려 주세요.");
+  const hits = findFavorites(fav.items, q);
+  if (!hits.length) {
+    const names = fav.items.slice(0, 30).map((it) => it.title).join(", ");
+    throw new Error(`'${q}' 즐겨찾기를 찾지 못했어요.${names ? ` 지금 있는 것: ${names}` : " 저장된 즐겨찾기가 없어요."}`);
+  }
+  if (hits.length > 1) {
+    const list = hits.slice(0, 8).map((it) => { const c = compactFavorite(it, fav.categoryNames); return `${c.title}(${c.url}, ${c.category})`; }).join(" / ");
+    throw new Error(`'${q}' 에 맞는 즐겨찾기가 ${hits.length}개예요: ${list} — 어느 것인지 이름이나 주소로 콕 집어 주세요.`);
+  }
+  return hits[0];
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const CHUNK = 0x8000;
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += CHUNK) bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  return btoa(bin);
+}
+
+function checkFavoriteIconSize(dataUrl: string): string {
+  if (dataUrl.length > FAVORITE_ICON_MAX_DATA_URL) throw new Error("아이콘으로 쓰기엔 그림이 너무 커요(약 4MB 넘음). 더 작은 그림으로 다시 올려 주세요.");
+  return dataUrl;
+}
+
+/** 사이트 주소로 아이콘을 자동으로 찾는다(런처 등록 화면과 같은 /api/bookmark/icon). 못 찾으면 "". */
+async function fetchFavoriteSiteIcon(ctx: ToolContext, url: string): Promise<string> {
+  try {
+    const data = await callInternalJson(ctx, `/api/bookmark/icon?url=${encodeURIComponent(url)}`);
+    const icon = String(data?.iconDataUrl || "").trim();
+    return /^data:image\//i.test(icon) ? checkFavoriteIconSize(icon) : "";
+  } catch {
+    return "";
+  }
+}
+
+/** 첨부(attachment:N)·방금 만든 그림(last)·저장 경로·그림 주소 → 아이콘 data URL. 저장소 그림은 본인 것만. */
+async function favoriteIconFromImageRef(raw: any, ctx: ToolContext): Promise<string> {
+  const ref = await resolveImageSourceRef(raw, ctx);
+  if (!ref) throw new Error("아이콘으로 쓸 그림을 찾지 못했어요.");
+  if (/^data:image\//i.test(ref)) return checkFavoriteIconSize(ref);
+  let res: Response;
+  if (/^gs:\/\//i.test(ref)) {
+    const access = await authorizeGcsRead(ctx.env, ctx.userId, ref);
+    if (!access || !access.ok) throw new Error("본인 저장소의 그림만 아이콘으로 쓸 수 있어요.");
+    const g = resolveCompanyGcsEnv(ctx.env);
+    const token = await getGcsAccessToken({ clientEmail: g.clientEmail, privateKeyPem: g.privateKeyRaw, scope: "https://www.googleapis.com/auth/cloud-platform" });
+    res = await fetch(access.fetchUrl, { headers: { Authorization: `Bearer ${token}` } });
+  } else if (/^https?:\/\//i.test(ref)) {
+    res = await fetch(ref, { redirect: "follow" });
+  } else {
+    throw new Error("아이콘으로 쓸 그림 주소를 알 수 없어요.");
+  }
+  if (!res.ok) throw new Error(`아이콘 그림을 받아오지 못했어요(${res.status}).`);
+  const type = String(res.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+  if (!type.startsWith("image/")) throw new Error("그림 파일이 아니라 아이콘으로 쓸 수 없어요.");
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  return checkFavoriteIconSize(`data:${type};base64,${bytesToBase64(bytes)}`);
+}
+
+/** 즐겨찾기 조회: 아이콘 그림 데이터는 빼고 이름·주소·카테고리·'아이콘 없음' 여부만. read. */
+async function runFavoritesGetTool(_input: any, ctx: ToolContext): Promise<any> {
+  const fav = await loadFavoritesData(ctx);
+  const items = compactFavorites(fav.items, fav.categoryNames);
+  return {
+    kind: "favorites_get",
+    count: items.length,
+    categoryNames: fav.categoryNames,
+    items,
+    iconMissing: items.filter((it: any) => it.iconMissing).map((it: any) => it.title),
+  };
+}
+
+/** 즐겨찾기 추가. icon 생략 → 사이트 아이콘 자동 찾기(못 찾으면 기본 아이콘, 나중에 갱신 가능). local. */
+async function runFavoritesAddTool(input: any, ctx: ToolContext): Promise<any> {
+  const url = normalizeFavoriteUrl(input?.url || input?.link);
+  if (!url) throw new Error("추가할 사이트 주소(url)가 필요해요. 예: https://www.naver.com");
+  const fav = await loadFavoritesData(ctx);
+  const categoryIndex = favoriteCategoryOrThrow(fav, input?.category ?? input?.categoryName ?? 1);
+  const title = String(input?.title || input?.name || "").trim().slice(0, 80) || new URL(url).hostname.replace(/^www\./, "");
+  const dup = findFavorites(fav.items, url).find((it) => normalizeFavoriteUrl(it.url) === url);
+  if (dup) return { kind: "favorites_add", added: false, duplicate: true, item: compactFavorite(dup, fav.categoryNames) };
+  const slot = firstFreeFavoriteSlot(fav.items, categoryIndex);
+  if (slot < 0) throw new Error(`'${fav.categoryNames[categoryIndex]}' 카테고리 칸(12칸)이 가득 찼어요. 다른 카테고리를 고르거나 하나를 지운 뒤 추가해 주세요.`);
+  const iconRef = String(input?.icon || input?.image || input?.imageUrl || "").trim();
+  const iconDataUrl = iconRef && iconRef !== "auto"
+    ? await favoriteIconFromImageRef(iconRef, ctx)
+    : (await fetchFavoriteSiteIcon(ctx, url)) || DEFAULT_FAVORITE_ICON_DATA_URL;
+  const item = { id: newFavoriteId(), title, category: "", description: "", url, iconDataUrl, slot };
+  fav.items = [...fav.items, item];
+  await storeFavoritesData(ctx, fav);
+  return { kind: "favorites_add", added: true, item: compactFavorite(item, fav.categoryNames) };
+}
+
+/** 즐겨찾기 수정: 이름·주소·카테고리 이동·아이콘(icon:"auto" 다시 찾기 | 첨부·그림). local. */
+async function runFavoritesUpdateTool(input: any, ctx: ToolContext): Promise<any> {
+  const fav = await loadFavoritesData(ctx);
+  const target = favoriteTargetOrThrow(fav, input?.target ?? input?.id ?? input?.match);
+  const next = { ...target };
+  const changes: string[] = [];
+  if (input?.title !== undefined && String(input.title).trim()) {
+    next.title = String(input.title).trim().slice(0, 80);
+    changes.push("이름");
+  }
+  if (input?.url !== undefined && String(input.url).trim()) {
+    const url = normalizeFavoriteUrl(input.url);
+    if (!url) throw new Error("바꿀 주소(url)가 올바르지 않아요.");
+    next.url = url;
+    changes.push("주소");
+  }
+  const category = input?.category ?? input?.categoryName;
+  if (category !== undefined && String(category).trim()) {
+    const ci = favoriteCategoryOrThrow(fav, category);
+    if (Math.floor(Number(target.slot) / 12) !== ci) {
+      const slot = firstFreeFavoriteSlot(fav.items, ci, target.id);
+      if (slot < 0) throw new Error(`'${fav.categoryNames[ci]}' 카테고리 칸이 가득 찼어요.`);
+      next.slot = slot;
+      changes.push("카테고리");
+    }
+  }
+  const iconRef = String(input?.icon || input?.image || input?.imageUrl || "").trim();
+  let iconFound = true;
+  if (iconRef) {
+    if (iconRef === "auto" || iconRef === "refresh") {
+      const icon = await fetchFavoriteSiteIcon(ctx, next.url);
+      iconFound = !!icon;
+      if (icon) { next.iconDataUrl = icon; changes.push("아이콘(사이트에서 다시 찾음)"); }
+    } else if (iconRef === "default" || iconRef === "none") {
+      next.iconDataUrl = DEFAULT_FAVORITE_ICON_DATA_URL;
+      changes.push("아이콘(기본 아이콘)");
+    } else {
+      next.iconDataUrl = await favoriteIconFromImageRef(iconRef, ctx);
+      changes.push("아이콘(지정한 그림)");
+    }
+  }
+  if (!changes.length) {
+    if (!iconFound) return { kind: "favorites_update", updated: false, iconNotFound: true, item: compactFavorite(target, fav.categoryNames) };
+    throw new Error("바꿀 내용(title·url·category·icon)이 없어요.");
+  }
+  fav.items = fav.items.map((it) => (String(it.id) === String(target.id) ? next : it));
+  await storeFavoritesData(ctx, fav);
+  return { kind: "favorites_update", updated: true, changes, item: compactFavorite(next, fav.categoryNames) };
+}
+
+/** 삭제 승인 카드를 만들기 전에 대상을 확정한다 — 없는 이름이면 카드 없이 바로 알린다(승인 뒤에야 실패하지 않게). */
+async function prepareFavoritesDelete(input: any, ctx: ToolContext): Promise<any> {
+  const fav = await loadFavoritesData(ctx);
+  const wanted: any[] = Array.isArray(input?.targets) && input.targets.length ? input.targets : [input?.target ?? input?.id ?? input?.title];
+  const victims = wanted.map((w) => favoriteTargetOrThrow(fav, w));
+  return { targets: victims.map((v) => String(v.id)), titles: victims.map((v) => String(v.title)) };
+}
+
+/** 즐겨찾기 삭제(되돌릴 수 없음 → 승인 게이트). target 하나 또는 targets 여러 개. */
+async function runFavoritesDeleteTool(input: any, ctx: ToolContext): Promise<any> {
+  const fav = await loadFavoritesData(ctx);
+  const wanted: any[] = Array.isArray(input?.targets) && input.targets.length ? input.targets : [input?.target ?? input?.id ?? input?.title];
+  const victims = wanted.map((w) => favoriteTargetOrThrow(fav, w));
+  const ids = new Set(victims.map((v) => String(v.id)));
+  fav.items = fav.items.filter((it) => !ids.has(String(it.id)));
+  await storeFavoritesData(ctx, fav);
+  return { kind: "favorites_delete", deleted: victims.map((v) => compactFavorite(v, fav.categoryNames)), count: ids.size };
+}
+
+/** 즐겨찾기 카테고리 이름 바꾸기. 항목은 건드리지 않는다(항목은 add·update·delete 로). 승인 게이트. */
 async function runFavoritesSaveTool(input: any, ctx: ToolContext): Promise<any> {
-  if (!Array.isArray(input?.items)) throw new Error("저장할 favorites items 배열이 필요해요.");
-  const body: any = { items: input.items };
-  if (input?.categoryNames !== undefined) body.categoryNames = input.categoryNames;
-  if (input?.themePresets !== undefined) body.themePresets = input.themePresets;
-  const data = await callInternalJson(ctx, "/api/userdata/favorites/save", { body });
-  return { kind: "favorites_save", saved: true, count: Number(data?.count ?? input.items.length) };
+  const fav = await loadFavoritesData(ctx);
+  const names = fav.categoryNames.slice();
+  if (Array.isArray(input?.categoryNames)) {
+    input.categoryNames.forEach((n: any, i: number) => { if (i < names.length && String(n || "").trim()) names[i] = String(n).trim().slice(0, 24); });
+  }
+  if (input?.rename && typeof input.rename === "object") {
+    for (const [from, to] of Object.entries(input.rename)) {
+      const idx = favoriteCategoryOrThrow(fav, from);
+      if (String(to || "").trim()) names[idx] = String(to).trim().slice(0, 24);
+    }
+  }
+  fav.categoryNames = sanitizeFavoriteCategoryNames(names);
+  await storeFavoritesData(ctx, fav);
+  return { kind: "favorites_save", saved: true, categoryNames: fav.categoryNames };
 }
 
 /** SNS 발행 선호(환경설정) 조회: /api/userdata/sns/get. read. */
@@ -8447,8 +8645,16 @@ export const AGENT_TOOLS: Record<string, ToolDef> = {
     agentId: "sync", kind: "external", gate: true, run: runProfileSaveTool,
     approvalKey: () => "singleton",
   },
-  favorites_get: { agentId: "sync", agentIds: ["pixel", "plot"], kind: "read", run: runFavoritesGetTool },
-  // 사용자당 하나뿐인 설정 — 대상이 하나라 도구 이름만으로 같은 일감이다.
+  // 즐겨찾기: 조회는 결과를 보고 답하게(synthesize). 추가·수정은 사용자가 시킨 그대로 바로(되돌릴 수 있음),
+  // 삭제는 아이콘까지 사라져 되돌릴 수 없으니 승인 게이트.
+  favorites_get: { agentId: "sync", agentIds: ["pixel", "plot"], kind: "read", synthesize: true, run: runFavoritesGetTool },
+  favorites_add: { agentId: "sync", agentIds: ["pixel"], kind: "local", run: runFavoritesAddTool },
+  favorites_update: { agentId: "sync", agentIds: ["pixel"], kind: "local", run: runFavoritesUpdateTool },
+  favorites_delete: {
+    agentId: "sync", kind: "external", gate: true, run: runFavoritesDeleteTool, prepare: prepareFavoritesDelete,
+    approvalKey: (input: any) => `favorites_delete:${JSON.stringify(Array.isArray(input?.targets) ? [...input.targets].map(String).sort() : [String(input?.target ?? input?.id ?? input?.title ?? "")])}`,
+  },
+  // 사용자당 하나뿐인 설정(카테고리 이름) — 대상이 하나라 도구 이름만으로 같은 일감이다.
   favorites_save: {
     agentId: "sync", kind: "external", gate: true, run: runFavoritesSaveTool,
     approvalKey: () => "singleton",

@@ -572,8 +572,11 @@ export function buildAgentSystem(agentId: string, opts: BuildSystemOpts = {}): s
     video_pipeline: `[[RUN: video_pipeline | {"projectId": "series-ep1", "stages": ["still", "video"], "sceneIds": [], "aspectRatio": "16:9", "videoModel": "veo", "regenerate": false}]]  → ★에이전트 모드. 프로젝트의 비어 있는 컷을 스틸→영상 순으로 자동 생성하는 파이프라인 업무를 만든다. 먼저 계획(몇 컷·예상 크레딧)을 세워 사람 승인을 기다리고, 승인되면 배치로 생성한다. "이 프로젝트 영상 전부 만들어줘", "빈 컷 채워줘", "에이전트 모드로 돌려줘"에 사용. sceneIds 를 주면 그 컷만, stages 에 "still" 만 주면 스틸만. 이미 있는 자산은 건너뛰고 regenerate:true 면 다시 만든다. 결과는 제작 캔버스(canvas.open)에서 보여준다.`,
     profile_get: `[[RUN: profile_get | {}]]  → 내(사용자) 프로필을 조회해 개인화(톤·우선순위)의 근거로 삼는다.`,
     profile_save: `[[RUN: profile_save | {"profile": {"key": "value"}}]]  → 내 프로필을 저장/수정. ⚠️ 계정 정보라 사람 승인 후 반영.`,
-    favorites_get: `[[RUN: favorites_get | {}]]  → 내 즐겨찾기(선호) 목록 조회.`,
-    favorites_save: `[[RUN: favorites_save | {"items": [ … 전체 목록 ]}]]  → 즐겨찾기를 저장(전체 대체). ⚠️ 사람 승인 후 반영.`,
+    favorites_get: `[[RUN: favorites_get | {}]]  → 런처(첫 화면) 즐겨찾기 목록: 이름·주소·카테고리·아이콘 없음(iconMissing) 여부와 카테고리 이름들. "즐겨찾기 뭐 있어?"·"아이콘 없는 즐겨찾기?"에 사용.`,
+    favorites_add: `[[RUN: favorites_add | {"title": "네이버", "url": "naver.com", "category": "카테고리 이름 또는 번호(1~9)", "icon": "(선택) 첨부면 \"attachment:1\", 방금 만든 그림은 \"last\""}]]  → 즐겨찾기 추가. icon 을 빼면 사이트 아이콘을 자동으로 찾고, 못 찾으면 기본 아이콘으로 넣는다(나중에 favorites_update 로 갱신). "○○ 사이트를 △△ 카테고리에 추가해줘"에 사용 — 카테고리가 목록에 없으면 결과 오류의 카테고리 목록을 보여 주고 고르게 한다. 바로 반영(승인 없음).`,
+    favorites_update: `[[RUN: favorites_update | {"target": "기존 즐겨찾기 이름 또는 주소", "icon": "auto"}]]  → 즐겨찾기 수정. icon: "auto"=사이트에서 아이콘 다시 찾기("○○ 아이콘 생겼으니 갱신해줘"), "attachment:1"=사용자가 올린 그림을 아이콘으로("이 그림을 ○○ 아이콘으로 써줘"), "default"=기본 아이콘. 그 밖에 title·url·category(다른 카테고리로 옮기기)도 함께 바꿀 수 있다. 바로 반영(승인 없음).`,
+    favorites_delete: `[[RUN: favorites_delete | {"target": "지울 즐겨찾기 이름 또는 주소"}]]  또는 {"targets": ["이름1", "이름2"]}  → 즐겨찾기 삭제. ⚠️ 되돌릴 수 없어 사람 승인 후 실행.`,
+    favorites_save: `[[RUN: favorites_save | {"rename": {"카테고리 1": "AI 도구"}}]]  → 즐겨찾기 카테고리 이름 바꾸기(항목은 그대로). 항목 추가·수정·삭제는 favorites_add·favorites_update·favorites_delete 로. ⚠️ 사람 승인 후 반영.`,
     sns_prefs_get: `[[RUN: sns_prefs_get | {}]]  → SNS 발행 기본값·채널 선호(환경설정) 조회. (OAuth 연결 상태와는 별개)`,
     sns_prefs_save: `[[RUN: sns_prefs_save | {"deployDefaults": {…}}]]  → SNS 발행 기본값·채널 선호를 저장(머지). ⚠️ 사람 승인 후 반영. (OAuth 연결 개설/해제는 사람 직접)`,
     subscription_get: `[[RUN: subscription_get | {}]]  → 구독·크레딧 잔량 조회. "크레딧 얼마 남았어?"에 사용.`,
@@ -624,7 +627,7 @@ export function buildAgentSystem(agentId: string, opts: BuildSystemOpts = {}): s
     scene_shots: "씬→샷 분해", scene_locations: "장소 추출", story_structure: "스토리 구조 생성", scene_upsert: "씬 수정/추가", scene_reorder: "컷 순서 변경", scene_split: "씬 나누기/합치기", style_anchor_set: "스타일 기준 이미지 지정", set_master: "세트 부감 마스터 플레이트", set_angle: "세트 앵글 플레이트 파생", set_sheet: "세트 시트(바이블) 생성", location_merge: "장소(세트) 합치기", location_suggest: "같은 세트로 보이는 장소 제안",
     brand_list: "브랜드 목록", brand_delete: "브랜드 삭제", project_delete: "프로젝트 삭제", project_share: "프로젝트 공유",
     knowledge_search: "지식 검색(RAG)", company_knowledge_search: "회사 지식 검색", knowledge_audit: "지식 감사·정리", knowledge_stats: "지식 허브 통계", sns_channels_status: "SNS 채널 상태", media_library: "미디어 라이브러리",
-    profile_get: "프로필 조회", profile_save: "프로필 저장", favorites_get: "즐겨찾기 조회", favorites_save: "즐겨찾기 저장",
+    profile_get: "프로필 조회", profile_save: "프로필 저장", favorites_get: "즐겨찾기 조회", favorites_add: "즐겨찾기 추가", favorites_update: "즐겨찾기 수정·아이콘 갱신", favorites_delete: "즐겨찾기 삭제", favorites_save: "즐겨찾기 카테고리 이름 변경",
     sns_prefs_get: "SNS 선호 조회", sns_prefs_save: "SNS 선호 저장", subscription_get: "구독·크레딧 조회",
     image_edit: "이미지 채팅형 수정", reminders_list: "예약(알람) 목록 조회",
     video_pipeline: "에이전트 모드(컷 스틸→영상 자동 파이프라인)",
@@ -1510,7 +1513,20 @@ export function formatReadResult(toolName: string, out: any): string {
   }
   if (toolName === "favorites_get") {
     const items: any[] = Array.isArray(out?.items) ? out.items : [];
-    return items.length ? `⭐ 즐겨찾기 ${items.length}개예요.` : "⭐ 저장된 즐겨찾기가 아직 없어요.";
+    if (!items.length) return "⭐ 저장된 즐겨찾기가 아직 없어요.";
+    const lines = items.slice(0, 40).map((it, i) => `${i + 1}. ${it.title} — ${it.category}${it.iconMissing ? " · 아이콘 없음" : ""}`);
+    return `⭐ 즐겨찾기 ${items.length}개예요.\n${lines.join("\n")}`;
+  }
+  if (toolName === "favorites_add") {
+    const it = out?.item || {};
+    if (out?.duplicate) return `⭐ **${it.title}**은(는) 이미 **${it.category}** 카테고리에 있어요.`;
+    return `⭐ **${it.title}**을(를) **${it.category}** 카테고리에 추가했어요.${it.iconMissing ? "\n아이콘은 사이트에서 찾지 못해 기본 아이콘으로 넣었어요. 나중에 \"아이콘 갱신해줘\"나 그림을 올려 바꿀 수 있어요." : ""}`;
+  }
+  if (toolName === "favorites_update") {
+    const it = out?.item || {};
+    if (out?.iconNotFound) return `⭐ **${it.title}** 사이트에서 아직 아이콘을 찾지 못했어요. 쓰고 싶은 그림을 올려 주시면 그걸로 바꿀게요.`;
+    const changes: string[] = Array.isArray(out?.changes) ? out.changes : [];
+    return `⭐ **${it.title}** 즐겨찾기를 고쳤어요${changes.length ? ` — ${changes.join(", ")}` : ""}. (${it.category})`;
   }
   if (toolName === "sns_prefs_get") {
     if (out?.missing || !out?.settings) return "⚙️ 저장된 SNS 발행 선호(환경설정)가 아직 없어요.";

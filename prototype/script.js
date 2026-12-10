@@ -2682,6 +2682,80 @@
       return loggedIn ? '로그아웃' : '로그인';
     };
 
+    // 에이전트(싱크)가 채팅으로 바꾼 즐겨찾기를 서버에서 다시 받아 그린다.
+    // 사용자가 올린 그림은 원본 그대로 저장되므로, 큰 아이콘은 여기서 100px 로 줄여 다시 저장한다.
+    const FAVORITE_ICON_SHRINK_OVER = 60000;
+    const shrinkFavoriteIconDataUrl = (dataUrl, size = 100) => new Promise((resolve) => {
+      const img = new Image();
+      img.onerror = () => resolve('');
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) { resolve(''); return; }
+          const sw = img.naturalWidth || img.width || size;
+          const sh = img.naturalHeight || img.height || size;
+          const scale = Math.max(size / sw, size / sh);
+          ctx.drawImage(img, (size - sw * scale) / 2, (size - sh * scale) / 2, sw * scale, sh * scale);
+          resolve(canvas.toDataURL('image/png'));
+        } catch (_) { resolve(''); }
+      };
+      img.src = dataUrl;
+    });
+    const shrinkOversizedFavoriteIcons = async (items) => {
+      let changed = false;
+      const next = [];
+      for (const item of items) {
+        const icon = String(item.iconDataUrl || '');
+        if (icon.length > FAVORITE_ICON_SHRINK_OVER && !/^data:image\/svg/i.test(icon)) {
+          const small = await shrinkFavoriteIconDataUrl(icon);
+          if (small && small.length < icon.length) {
+            next.push({ ...item, iconDataUrl: small });
+            changed = true;
+            continue;
+          }
+        }
+        next.push(item);
+      }
+      return { items: next, changed };
+    };
+    const syncFavoritesFromServer = (user) => {
+      const seq = ++favoriteLoadSeq;
+      fetchFavoritesServer(user)
+        .then(async (snapshot) => {
+          if (!NK.auth.isAuthed()) return;
+          if (seq !== favoriteLoadSeq) return;
+          if (String(NK.auth.getUser() || '') !== String(user || '')) return;
+          const shrunk = await shrinkOversizedFavoriteIcons(snapshot.items);
+          if (seq !== favoriteLoadSeq) return;
+          favoriteItems = shrunk.items;
+          favoriteCategoryNames = sanitizeFavoriteCategoryNames(snapshot.categoryNames);
+          favoriteThemePresets = sanitizeThemePresets(snapshot.themePresets || favoriteThemePresets);
+          saveThemePresets(favoriteThemePresets);
+          applyThemeState(currentTheme, {
+            variant: resolveThemeVariant(currentTheme, favoriteThemePresets),
+            presets: favoriteThemePresets,
+            persistPresets: true,
+          });
+          renderFavoriteCategorySelect();
+          renderFavorites(true);
+          renderThemePresetOptions(true);
+          refreshFavoriteFileUi();
+          if (shrunk.changed) saveFavoritesServer(user, favoriteItems, favoriteCategoryNames).catch(() => { });
+        })
+        .catch(() => { });
+    };
+    // 다른 탭(AI 회사 채팅)에서 즐겨찾기를 바꾸고 돌아오면 다시 받는다. 끌어 옮기는 중엔 건드리지 않는다.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible' || favoriteDragId) return;
+      if (typeof canUseFavoriteUI !== 'function' || !canUseFavoriteUI()) return;
+      if (!NK.auth.isAuthed()) return;
+      const user = NK.auth.getUser();
+      if (user) syncFavoritesFromServer(user);
+    });
+
     const setUI = (loggedIn, user = '') => {
       if (nameEl) {
         nameEl.textContent = getLoginStatusText(loggedIn, user);
@@ -2830,29 +2904,7 @@
         renderThemePresetOptions(loggedIn);
         refreshFavoriteFileUi();
 
-        if (loggedIn && user) {
-          const seq = ++favoriteLoadSeq;
-          fetchFavoritesServer(user)
-            .then((snapshot) => {
-              if (!NK.auth.isAuthed()) return;
-              if (seq !== favoriteLoadSeq) return;
-              if (String(NK.auth.getUser() || '') !== String(user || '')) return;
-              favoriteItems = snapshot.items;
-              favoriteCategoryNames = sanitizeFavoriteCategoryNames(snapshot.categoryNames);
-              favoriteThemePresets = sanitizeThemePresets(snapshot.themePresets || favoriteThemePresets);
-              saveThemePresets(favoriteThemePresets);
-              applyThemeState(currentTheme, {
-                variant: resolveThemeVariant(currentTheme, favoriteThemePresets),
-                presets: favoriteThemePresets,
-                persistPresets: true,
-              });
-              renderFavoriteCategorySelect();
-              renderFavorites(true);
-              renderThemePresetOptions(true);
-              refreshFavoriteFileUi();
-            })
-            .catch(() => { });
-        }
+        if (loggedIn && user) syncFavoritesFromServer(user);
       }
 
       lastLoginState = !!loggedIn;
