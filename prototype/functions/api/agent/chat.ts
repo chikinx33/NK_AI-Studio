@@ -13,7 +13,7 @@ import {
   resolveChatReference,
 } from "./_shared";
 import { runGroupChat } from "./_orchestrator";
-import { startSubrequestBudget, signResume, verifyResume, continueInFreshRequest, MAX_HANDOFF_HOPS } from "./_turn-handoff";
+import { startSubrequestBudget, signResume, verifyResume, continueInFreshRequest, madeNoProgress, MAX_HANDOFF_HOPS, MAX_CLIENT_RELAYS } from "./_turn-handoff";
 import { saveChatAttachments } from "./_chat-attachments";
 
 type PagesFunction = (ctx: {
@@ -152,10 +152,20 @@ export const onRequestPost: PagesFunction = async ({ request, env, waitUntil }) 
         const deferred = Array.isArray(produced?.deferred) ? produced.deferred : [];
         if (deferred.length) {
           const hop = (resume?.hop || 0) + 1;
-          if (hop > MAX_HANDOFF_HOPS) {
-            await sayCore("⚠️ 이어서 처리할 단계가 많아 여기서 멈췄어요. 이어서 하려면 같은 내용으로 다시 요청해 주세요.");
+          const relay = resume?.relay || 0;
+          if (madeNoProgress(resume?.runs, deferred)) {
+            // 받은 일을 하나도 못 끝내고 그대로 다시 미뤘다 — 넘겨도 같은 자리를 돌므로 여기서 멈춘다.
+            await sayCore("⚠️ 남은 단계를 진행하지 못하고 있어요. 잠시 뒤 같은 내용으로 다시 요청해 주세요.");
+          } else if (hop > MAX_HANDOFF_HOPS) {
+            // 서버 안 연쇄는 깊이 상한에 닿았다. 브라우저에 이어하기 토큰을 넘겨 새 최상위 요청으로 계속한다.
+            if (relay >= MAX_CLIENT_RELAYS) {
+              await sayCore("⚠️ 이어서 처리할 단계가 너무 많아 여기서 멈췄어요. 남은 일은 나눠서 다시 요청해 주세요.");
+            } else {
+              const token = await signResume(env, { userId: auth.userId, conversationId, runs: deferred, hop: 0, relay: relay + 1 });
+              await sse({ type: "resume", resume: token });
+            }
           } else {
-            const token = await signResume(env, { userId: auth.userId, conversationId, runs: deferred, hop });
+            const token = await signResume(env, { userId: auth.userId, conversationId, runs: deferred, hop, relay });
             const finished = await continueInFreshRequest(request, { conversationId, focusAgent, clientNow, resume: token }, sse)
               .catch((e: any) => { console.warn(`[agent/chat] 이어서 실행 실패: ${String(e?.message || e)}`); return false; });
             if (!finished) await sayCore("⚠️ 이어서 진행하던 작업이 중간에 끊겼어요. 같은 내용으로 다시 요청하시면 이어서 할게요.");

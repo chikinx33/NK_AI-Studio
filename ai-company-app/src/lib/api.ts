@@ -1971,83 +1971,97 @@ export async function streamChat(
 
   onEvent("status", { backend: "cloud", reason: "NK Claude" });
 
-  const res = await fetch("/api/agent/chat", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      message,
-      conversationId: convId,
-      focusAgent: opts.focusAgent,
-      images,
-      // 지목한 항목들(보고·업무 폴더에서 고른 산출물, 여러 개 가능) — 서버가 잡·업무를 읽어 직원에게 알려준다.
-      references: (opts.references || []).slice(0, 10).map((r) => ({ kind: r.kind, jobId: r.jobId, workId: r.workId, title: r.title, path: r.path, dateKey: r.dateKey })),
-      // 하위호환: 서버가 아직 단일 필드만 읽어도 첫 첨부는 전달되도록 유지
-      imageBase64: images[0]?.base64,
-      imageMimeType: images[0]?.mimeType,
-      clientNow: localNowISO(), // 브라우저 로컬 현재시각(시간대 오프셋 포함) → 에이전트가 "오늘"을 정확히 알게
-    }),
-    signal: opts.signal,
-  });
-
-  if (!res.ok) {
-    let errBody: any = {};
-    try { errBody = await res.json(); } catch {}
-    const err = errBody?.error || "전송 실패";
-    onEvent("turn_start", { agentId: "core", name: "코어", emoji: "🧭" });
-    onEvent("turn_end", { agentId: "core", text: `⚠️ ${err}` });
-    onEvent("done", {});
-    return;
-  }
-
-  // SSE 스트림 읽기 — 에이전트 발언이 완료될 때마다 즉시 수신해 표시.
-  const reader = res.body?.getReader();
-  if (!reader) {
-    onEvent("turn_start", { agentId: "core", name: "코어", emoji: "" });
-    onEvent("turn_end", { agentId: "core", text: "⚠️ 스트림 연결에 실패했어요." });
-    onEvent("done", {});
-    return;
-  }
+  // 첫 요청 본문. 서버가 단계가 많아 '이어하기' 토큰(resume 이벤트)을 주면, 같은 턴 안에서
+  // 이 토큰만 실어 새 요청을 연다 — 사용자가 같은 말을 다시 칠 필요가 없다(2026-12-11).
+  let body: Record<string, unknown> = {
+    message,
+    conversationId: convId,
+    focusAgent: opts.focusAgent,
+    images,
+    // 지목한 항목들(보고·업무 폴더에서 고른 산출물, 여러 개 가능) — 서버가 잡·업무를 읽어 직원에게 알려준다.
+    references: (opts.references || []).slice(0, 10).map((r) => ({ kind: r.kind, jobId: r.jobId, workId: r.workId, title: r.title, path: r.path, dateKey: r.dateKey })),
+    // 하위호환: 서버가 아직 단일 필드만 읽어도 첫 첨부는 전달되도록 유지
+    imageBase64: images[0]?.base64,
+    imageMimeType: images[0]?.mimeType,
+    clientNow: localNowISO(), // 브라우저 로컬 현재시각(시간대 오프셋 포함) → 에이전트가 "오늘"을 정확히 알게
+  };
 
   const decoder = new TextDecoder();
-  let buffer = "";
   let agentEmitted = 0;
   let sawDone = false;      // 서버가 턴을 정상 종료했는가
   let lastAgentText = "";   // 마지막 발언 — 끊긴 지점을 사용자에게 알려주기 위해 보관
 
-  try {
-    outer: while (true) {
-      if (opts.signal?.aborted) break;
-      const { done, value } = await reader.read();
-      if (done) break;
+  for (let relay = 0; ; relay++) {
+    const res = await fetch("/api/agent/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: opts.signal,
+    });
 
-      buffer += decoder.decode(value, { stream: true });
-      const parts = buffer.split("\n\n");
-      buffer = parts.pop() ?? "";
+    if (!res.ok) {
+      let errBody: any = {};
+      try { errBody = await res.json(); } catch {}
+      const err = errBody?.error || "전송 실패";
+      onEvent("turn_start", { agentId: "core", name: "코어", emoji: "🧭" });
+      onEvent("turn_end", { agentId: "core", text: relay ? `⚠️ 이어서 진행하지 못했어요: ${err}` : `⚠️ ${err}` });
+      onEvent("done", {});
+      return;
+    }
 
-      for (const part of parts) {
-        const dataLine = part.split("\n").find((l) => l.startsWith("data: "));
-        if (!dataLine) continue;
-        let event: any;
-        try { event = JSON.parse(dataLine.slice(6)); } catch { continue; }
+    // SSE 스트림 읽기 — 에이전트 발언이 완료될 때마다 즉시 수신해 표시.
+    const reader = res.body?.getReader();
+    if (!reader) {
+      onEvent("turn_start", { agentId: "core", name: "코어", emoji: "" });
+      onEvent("turn_end", { agentId: "core", text: "⚠️ 스트림 연결에 실패했어요." });
+      onEvent("done", {});
+      return;
+    }
 
-        if (event.type === "msg" && event.msg?.role === "agent") {
-          const m = event.msg;
-          onEvent("turn_start", { agentId: m.agent_id, name: m.name, emoji: AGENT_EMOJI[m.agent_id] || "" });
-          onEvent("turn_end", { agentId: m.agent_id, text: m.text, files: Array.isArray(m.files) ? m.files : [] });
-          agentEmitted++;
-          lastAgentText = String(m.text || "");
-        } else if (event.type === "job_ready") {
-          onEvent("job_ready", { payload: event.payload });
-        } else if (event.type === "ui_action") {
-          onEvent("ui_action", { action: event.action });
-        } else if (event.type === "done") {
-          sawDone = true;
-          break outer;
+    let buffer = "";
+    let resumeToken = "";
+    sawDone = false;
+    try {
+      outer: while (true) {
+        if (opts.signal?.aborted) break;
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split("\n\n");
+        buffer = parts.pop() ?? "";
+
+        for (const part of parts) {
+          const dataLine = part.split("\n").find((l) => l.startsWith("data: "));
+          if (!dataLine) continue;
+          let event: any;
+          try { event = JSON.parse(dataLine.slice(6)); } catch { continue; }
+
+          if (event.type === "msg" && event.msg?.role === "agent") {
+            const m = event.msg;
+            onEvent("turn_start", { agentId: m.agent_id, name: m.name, emoji: AGENT_EMOJI[m.agent_id] || "" });
+            onEvent("turn_end", { agentId: m.agent_id, text: m.text, files: Array.isArray(m.files) ? m.files : [] });
+            agentEmitted++;
+            lastAgentText = String(m.text || "");
+          } else if (event.type === "job_ready") {
+            onEvent("job_ready", { payload: event.payload });
+          } else if (event.type === "ui_action") {
+            onEvent("ui_action", { action: event.action });
+          } else if (event.type === "resume" && typeof event.resume === "string") {
+            resumeToken = event.resume;
+          } else if (event.type === "done") {
+            sawDone = true;
+            break outer;
+          }
         }
       }
+    } finally {
+      try { reader.cancel(); } catch {}
     }
-  } finally {
-    try { reader.cancel(); } catch {}
+
+    // 남은 단계가 있으면 새 요청으로 이어 간다(서버 서명 토큰 — 남은 일만 실행, 사용자 메시지는 다시 쓰지 않는다).
+    if (!sawDone || !resumeToken || opts.signal?.aborted || relay >= 20) break;
+    body = { conversationId: convId, focusAgent: opts.focusAgent, clientNow: localNowISO(), resume: resumeToken };
   }
 
   if (agentEmitted === 0 && !opts.signal?.aborted) {

@@ -46,8 +46,11 @@ export function startSubrequestBudget(limit = SUBREQUEST_LIMIT): SubrequestBudge
 // tool+reason: 미룬 조회 도구 / instruction: 미룬 직원 위임.
 export type DeferredRun = { agentId: string; tool?: string; reason?: string; instruction?: string };
 
-// 넘겨주기 연쇄 상한. 단계마다 최소 하나는 진행하므로 정상이라면 여기까지 오지 않는다.
+// 서버 안 넘겨주기 연쇄 상한. 넘겨줄 때마다 요청이 한 겹씩 중첩되므로(앞 요청이 뒤 요청을 기다림) 깊이를 묶어 둔다.
 export const MAX_HANDOFF_HOPS = 4;
+// 서버 연쇄가 상한에 닿으면 브라우저가 이어하기 토큰으로 새 최상위 요청을 연다(중첩 없음).
+// 즐겨찾기 여러 개 추가처럼 단계가 많은 일도 끝까지 가게 하되, 무한 반복은 이 횟수로 막는다(2026-12-11).
+export const MAX_CLIENT_RELAYS = 12;
 const RESUME_TTL_MS = 10 * 60 * 1000;
 
 interface ResumeClaims {
@@ -55,6 +58,7 @@ interface ResumeClaims {
   conversationId: string;
   runs: DeferredRun[];
   hop: number;
+  relay?: number; // 브라우저가 이어받아 새로 연 횟수
   exp: number;
 }
 
@@ -93,6 +97,12 @@ export async function verifyResume(env: any, token: string, userId: string, conv
   if (!(Number(claims.exp) > Date.now())) return null;
   if (!Array.isArray(claims.runs) || !claims.runs.length) return null;
   return claims;
+}
+
+/** 이번 요청이 미룬 단계가 받은 단계와 똑같으면 한 걸음도 못 나간 것이다 — 더 넘겨도 같은 자리를 돈다. */
+export function madeNoProgress(received: DeferredRun[] | undefined, deferred: DeferredRun[]): boolean {
+  if (!received?.length) return false;
+  return JSON.stringify(received) === JSON.stringify(deferred);
 }
 
 /**

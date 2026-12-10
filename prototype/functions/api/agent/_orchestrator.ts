@@ -2334,9 +2334,11 @@ export async function runGroupChat(
   // 0) 미룬 조회 이어서 실행(새 예산). 직원을 다시 말하게 하지 않고 그 도구만 돌린다 — 결과 합성(synthesize)은 도구 흐름이 알아서 한다.
   // 미룬 순서 그대로 실행한다. 직원 위임(instruction)은 그 직원이 발언부터 다시 한다.
   if (opts.resumeRuns?.length) {
-    for (const r of opts.resumeRuns.slice(0, 10)) {
+    for (const r of opts.resumeRuns) {
       const agentId = r.agentId;
       if (!getAgent(agentId)) continue;
+      // 앞 단계가 이미 다음 요청으로 미뤄졌으면 나머지도 순서대로 줄 세운다. 예전엔 10개에서 잘라 뒤의 일이 사라졌다.
+      if (deferredRuns.length) { deferredRuns.push(r); continue; }
       if (r.instruction) {
         await runWorkerOrDefer(agentId, r.instruction);
         continue;

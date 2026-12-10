@@ -81,5 +81,5 @@ test("시간 부족으로 미룬 조회는 사용자가 '계속' 을 치지 않�
   assert.match(orch, /const RUN_MIN_MS = 12000;/);
   // 같은 요청 안에서 다시 돌리면 바닥난 서브요청 한도를 그대로 쓰므로 새 요청으로 넘겨 이어서 한다(2026-10-13).
   assert.match(chat, /\? await runGroupChat\(env, deps, \{ resumeRuns: resume\.runs \}\)/);
-  assert.match(chat, /const token = await signResume\(env, \{ userId: auth\.userId, conversationId, runs: deferred, hop \}\);/);
+  assert.match(chat, /const token = await signResume\(env, \{ userId: auth\.userId, conversationId, runs: deferred, hop, relay \}\);/);
 });

@@ -152,3 +152,31 @@ test("chat.ts 는 미룬 단계를 같은 요청에서 다시 돌리지 않고 �
   const noticeAt = orch.indexOf("${r.tool} 조회 중이에요…");
   assert.ok(budgetAt > 0 && noticeAt > budgetAt, "서브요청 확인이 '조회 중' 안내보다 앞에 있어야 합니다");
 });
+
+// 즐겨찾기 여러 개 추가처럼 단계가 많으면 서버 안 연쇄(4번)가 모자라 "같은 내용으로 다시 요청해 주세요" 로 멈췄다(2026-12-11).
+// 이제 상한에 닿으면 브라우저가 이어하기 토큰으로 새 최상위 요청을 열어 끝까지 간다.
+test("서버 연쇄 상한에 닿으면 사용자에게 떠넘기지 않고 브라우저가 이어받는다", async () => {
+  const chat = read("prototype/functions/api/agent/chat.ts");
+  assert.doesNotMatch(chat, /이어서 처리할 단계가 많아 여기서 멈췄어요\. 이어서 하려면 같은 내용으로 다시 요청해 주세요/);
+  assert.match(chat, /await sse\(\{ type: "resume", resume: token \}\)/);
+  assert.match(chat, /relay >= MAX_CLIENT_RELAYS/);
+  assert.match(chat, /madeNoProgress\(resume\?\.runs, deferred\)/);
+  const api = read("ai-company-app/src/lib/api.ts");
+  assert.match(api, /event\.type === "resume" && typeof event\.resume === "string"/);
+  assert.match(api, /resume: resumeToken/);
+
+  const { signResume, verifyResume, madeNoProgress } = await bundle("prototype/functions/api/agent/_turn-handoff.ts");
+  const env = { AUTH_SESSION_SECRET: "test-secret" };
+  const runs = [{ tool: "favorites_add", reason: "{\"name\":\"a\"}", agentId: "sync" }];
+  const token = await signResume(env, { userId: "u1", conversationId: "main", runs, hop: 0, relay: 3 });
+  assert.equal((await verifyResume(env, token, "u1", "main"))?.relay, 3);
+  assert.equal(madeNoProgress(runs, runs.map((r) => ({ ...r }))), true);
+  assert.equal(madeNoProgress(runs, []), false);
+  assert.equal(madeNoProgress(undefined, runs), false);
+});
+
+test("이어받은 단계가 10개를 넘어도 뒤의 일을 버리지 않고 다음 요청으로 넘긴다", () => {
+  const orch = read("prototype/functions/api/agent/_orchestrator.ts");
+  assert.doesNotMatch(orch, /opts\.resumeRuns\.slice\(0, 10\)/);
+  assert.match(orch, /if \(deferredRuns\.length\) \{ deferredRuns\.push\(r\); continue; \}/);
+});
