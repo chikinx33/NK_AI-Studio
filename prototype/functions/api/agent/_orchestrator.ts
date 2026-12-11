@@ -56,6 +56,7 @@ import { resolvedAuthHeaders, getAgentModelSelections, resolveAuth, authHeadersF
 import { isAnthropicProvider, normalizeModelChoice, resolveAgentModel } from "../_shared/cloud-models.js";
 import { callLLM } from "../_shared/llm.js";
 import type { DeferredRun } from "./_turn-handoff";
+import { withSelfCalls } from "./_turn-handoff";
 
 export interface AgentMeta { id: string; emoji: string; name: string; role: string; hasTools: boolean; }
 
@@ -1822,6 +1823,8 @@ export interface OrchestratorDeps {
   clientNow?: string; // 사용자(브라우저) 로컬 현재시각 ISO+오프셋 — "오늘" 기준
   // 이 요청이 쓸 수 있는 남은 서브요청 수(CF 무료 플랜 요청당 50번). 모자라면 단계를 미뤄 새 요청으로 넘긴다.
   subrequestsLeft?: () => number;
+  // 이 요청 몫이 아닌데 세어진 호출을 돌려준다(자기 사이트 API 가 같은 격리 공간에서 한 호출).
+  subrequestsForgive?: (n: number) => void;
 }
 
 // ── 미완 흐름 방지용 시간 상한 ─────────────────────────────────────────────
@@ -1940,7 +1943,11 @@ export async function runGroupChat(
   ]);
   const cachedPendingJobsRaw = cachedJobs.pending;
   // 브랜드·IP 정의도 한 번 읽어 전 직원이 공유한다(리치·잉크·마키·플롯·픽셀이 같은 브랜드 세계 안에서 말하게).
-  const cachedBrands = toolCtx?.request ? await loadBrandBriefs({ request: toolCtx.request, authHeader: toolCtx.authHeader }) : [];
+  // 이 요청이 직접 하는 호출은 2번(브랜드 목록·프로젝트 요약)뿐 — 그쪽이 안에서 한 저장소 조회는 이 요청 몫에서 뺀다.
+  const cachedBrands = toolCtx?.request
+    ? await withSelfCalls({ left: subrequestsLeft, forgive: deps.subrequestsForgive }, 2,
+        () => loadBrandBriefs({ request: toolCtx.request, authHeader: toolCtx.authHeader }))
+    : [];
   const cachedAuth = await resolvedAuthHeaders(sql, userId, env).catch(() => null);
   // 에이전트별 두뇌 선택도 한 번만 읽어 전 직원이 공유(직원당 DB 왕복 1회 추가를 막는다).
   const cachedModelSelections = await getAgentModelSelections(sql, userId).catch(() => ({}));
@@ -2029,6 +2036,8 @@ export async function runGroupChat(
   // 직원이 찍은 RUN 마커 → 본인 도구만 실행.
   //  - 읽기 도구(kind=read, 예: gmail_read·calendar_list): 검수 게이트 없이 결과를 채팅에 바로 출력.
   //  - 생성/외부 도구(image·video·calendar_create 등): 잡+검수 패널 흐름 유지.
+  // 이어받은 요청의 첫 조회는 여유 계산과 상관없이 시작한다(아래 resumeRuns 처리에서 켠다, 한 번만 쓰인다).
+  let forceNextToolStep = false;
   const runTools = async (
     runs: { tool: string; reason: string }[],
     agentId: string,
@@ -2085,7 +2094,9 @@ export async function runGroupChat(
       if (tool.kind === "read" || tool.kind === "local") {
         // 서브요청 여유가 없으면 이 요청에선 시작하지 않고 새 요청으로 넘긴다(chat.ts).
         // 시작한 뒤에 한도를 넘으면 결과도 실패 안내도 저장하지 못해 "조회 중" 안내만 남는다.
-        if (subrequestsLeft() < TOOL_STEP_SUBREQUESTS) {
+        const forced = forceNextToolStep;
+        forceNextToolStep = false;
+        if (!forced && subrequestsLeft() < TOOL_STEP_SUBREQUESTS) {
           deferredRuns.push({ tool: r.tool, reason: r.reason, agentId });
           continue;
         }
@@ -2334,17 +2345,28 @@ export async function runGroupChat(
   // 0) 미룬 조회 이어서 실행(새 예산). 직원을 다시 말하게 하지 않고 그 도구만 돌린다 — 결과 합성(synthesize)은 도구 흐름이 알아서 한다.
   // 미룬 순서 그대로 실행한다. 직원 위임(instruction)은 그 직원이 발언부터 다시 한다.
   if (opts.resumeRuns?.length) {
+    // 이어받은 요청은 그 일을 하려고 새로 연 것이다 — 첫 단계는 여유 계산과 상관없이 반드시 실행한다.
+    // 여유를 잘못 세면(같은 격리 공간의 다른 호출이 섞임) 첫 단계부터 다시 미뤄 같은 자리를 돌았다(2026-12-12).
+    let firstStep = true;
     for (const r of opts.resumeRuns) {
       const agentId = r.agentId;
       if (!getAgent(agentId)) continue;
       // 앞 단계가 이미 다음 요청으로 미뤄졌으면 나머지도 순서대로 줄 세운다. 예전엔 10개에서 잘라 뒤의 일이 사라졌다.
       if (deferredRuns.length) { deferredRuns.push(r); continue; }
+      const mustRun = firstStep;
+      firstStep = false;
       if (r.instruction) {
-        await runWorkerOrDefer(agentId, r.instruction);
+        if (mustRun) {
+          try { await runWorker(agentId, r.instruction); } catch { /* 개별 직원 응답 실패 시 다음으로 */ }
+        } else {
+          await runWorkerOrDefer(agentId, r.instruction);
+        }
         continue;
       }
       const runs = [{ tool: String(r.tool || ""), reason: String(r.reason || "") }];
+      forceNextToolStep = mustRun;
       try { await runTools(runs, agentId); } catch { /* 개별 실패는 도구 흐름이 채팅에 남긴다 */ }
+      forceNextToolStep = false; // 건너뛴 경우에도 다음 단계로 새지 않게
     }
     return finish();
   }

@@ -30,16 +30,38 @@ function installFetchCounter(): void {
 export interface SubrequestBudget {
   used: () => number;
   left: () => number;
+  /** 이 요청 몫이 아닌데 세어진 호출을 돌려준다(같은 격리 공간의 다른 요청이 쓴 것). */
+  forgive: (n: number) => void;
 }
 
 /** 요청 처리 맨 앞에서 부른다. 그 뒤의 모든 fetch(=DB 쿼리 포함)를 이 요청 몫으로 센다. */
 export function startSubrequestBudget(limit = SUBREQUEST_LIMIT): SubrequestBudget {
   installFetchCounter();
   const startAt = isolateFetchCount;
+  let forgiven = 0;
+  const used = () => Math.max(0, isolateFetchCount - startAt - forgiven);
   return {
-    used: () => isolateFetchCount - startAt,
-    left: () => limit - (isolateFetchCount - startAt),
+    used,
+    left: () => limit - used(),
+    forgive: (n: number) => { if (Number.isFinite(n) && n > 0) forgiven += n; },
   };
+}
+
+/**
+ * 같은 사이트 API 를 부르는 동안(fn) 늘어난 호출 수에서 이 요청이 직접 한 호출(ownCalls)만 남기고 돌려준다.
+ * 자기 사이트 API 는 같은 격리 공간에서 처리될 수 있어, 그쪽이 한 저장소·DB 호출까지 이 요청 몫으로 세어진다.
+ * 브랜드 요약(/api/agent/production-projects)은 프로젝트마다 저장소를 읽어 수십 번이 더해졌고, 그 때문에
+ * 새로 연 이어하기 요청이 시작하자마자 '여유 없음'으로 일을 다시 미뤄 같은 자리를 돌았다(2026-12-12).
+ */
+export async function withSelfCalls<T>(budget: { left: () => number; forgive?: (n: number) => void } | undefined, ownCalls: number, fn: () => Promise<T>): Promise<T> {
+  if (!budget?.forgive) return fn();
+  const before = budget.left();
+  try {
+    return await fn();
+  } finally {
+    const extra = (before - budget.left()) - ownCalls;
+    if (extra > 0) budget.forgive(extra);
+  }
 }
 
 // ── 이어서 할 일(미룬 단계) ─────────────────────────────────────────────

@@ -148,7 +148,7 @@ test("chat.ts 는 미룬 단계를 같은 요청에서 다시 돌리지 않고 �
   // 저장 실패여도 안내는 화면에 간다
   assert.match(chat, /msg: saved \|\| \{ id: `local-\$\{crypto\.randomUUID\(\)\}`/);
   const orch = read("prototype/functions/api/agent/_orchestrator.ts");
-  const budgetAt = orch.indexOf("if (subrequestsLeft() < TOOL_STEP_SUBREQUESTS)");
+  const budgetAt = orch.indexOf("if (!forced && subrequestsLeft() < TOOL_STEP_SUBREQUESTS)");
   const noticeAt = orch.indexOf("${r.tool} 조회 중이에요…");
   assert.ok(budgetAt > 0 && noticeAt > budgetAt, "서브요청 확인이 '조회 중' 안내보다 앞에 있어야 합니다");
 });
@@ -179,4 +179,55 @@ test("이어받은 단계가 10개를 넘어도 뒤의 일을 버리지 않고 �
   const orch = read("prototype/functions/api/agent/_orchestrator.ts");
   assert.doesNotMatch(orch, /opts\.resumeRuns\.slice\(0, 10\)/);
   assert.match(orch, /if \(deferredRuns\.length\) \{ deferredRuns\.push\(r\); continue; \}/);
+});
+
+// 코어가 픽셀에게 즐겨찾기 아이콘 갱신을 넘긴 뒤 "남은 단계를 진행하지 못하고 있어요" 로 멈췄다(2026-12-12).
+// 이어하기 요청의 브랜드 요약 호출(/api/agent/production-projects)이 같은 격리 공간에서 프로젝트마다 저장소를 읽어,
+// 그 호출 수가 이 요청 몫으로 세어져 새 요청이 시작하자마자 '여유 없음'으로 같은 단계를 다시 미뤘다.
+test("자기 사이트 API 가 안에서 쓴 호출은 이 요청 몫에서 뺀다", async () => {
+  const { startSubrequestBudget, withSelfCalls } = await bundle("prototype/functions/api/agent/_turn-handoff.ts");
+  const realFetch = globalThis.fetch;
+  try {
+    const budget = startSubrequestBudget(50);
+    // 이 요청이 직접 한 2번 + 같은 격리 공간에서 그쪽이 한 40번이 함께 세어지는 상황.
+    await withSelfCalls(budget, 2, async () => {
+      for (let i = 0; i < 42; i += 1) await fetch("data:text/plain,x").catch(() => null);
+    });
+    assert.equal(budget.used(), 2);
+    assert.equal(budget.left(), 48);
+    // 보정이 없는 예산(로컬 실행 등)이면 그대로 돌린다.
+    assert.equal(await withSelfCalls(undefined, 2, async () => 7), 7);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("이어받은 요청은 여유를 잘못 세어도 첫 단계(직원 위임)를 반드시 실행한다", async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    const { runGroupChat } = await bundle("prototype/functions/api/agent/_orchestrator.ts");
+    const state = installFakeNetwork(1000);
+    const sent = [];
+    const { env, deps } = makeDeps(state, sent, 0);
+    deps.focusAgent = undefined;
+    deps.subrequestsLeft = () => 2; // 늘 바닥난 것처럼 보이는 상황
+    const runs = [
+      { agentId: "pixel", instruction: "즐겨찾기 alleycats 아이콘 갱신" },
+      { agentId: "sync", instruction: "갱신 결과 재조회" },
+    ];
+    const out = await runGroupChat(env, deps, { resumeRuns: runs });
+    assert.ok(sent.some((m) => m.agent_id === "pixel" || m.agentId === "pixel"), "픽셀이 실제로 일을 해야 합니다");
+    // 첫 단계는 끝냈으니 남은 것만 넘긴다 — 받은 것과 같지 않으므로 '진행 못 함'으로 멈추지 않는다.
+    assert.deepEqual(out.deferred, [runs[1]]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("이어받은 요청은 첫 조회도 여유 계산과 상관없이 시작한다", () => {
+  const orch = read("prototype/functions/api/agent/_orchestrator.ts");
+  assert.match(orch, /forceNextToolStep = mustRun;/);
+  assert.match(orch, /withSelfCalls\(\{ left: subrequestsLeft, forgive: deps\.subrequestsForgive \}, 2,/);
+  const chat = read("prototype/functions/api/agent/chat.ts");
+  assert.match(chat, /subrequestsForgive: budget\.forgive/);
 });

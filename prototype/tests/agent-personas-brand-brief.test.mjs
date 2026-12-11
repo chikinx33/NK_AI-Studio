@@ -31,7 +31,8 @@ test("브랜드 허브 정의가 턴마다 한 번 읽혀 모든 직원의 시�
   assert.match(orch, /등록된 브랜드 정의가 없습니다\. 온브랜드 카피·기획이 필요하면 지어내지 말고/);
   assert.match(orch, /카피·캡션·해시태그·기획·이미지\/영상 프롬프트는 반드시 이 정의를 따른다/);
   assert.match(orch, /\$\{projectsBlock\}\$\{brandsBlock\(opts\.companyBrands\)\}\$\{pendingBlock\}/, "시스템 프롬프트에 삽입");
-  assert.match(orch, /const cachedBrands = toolCtx\?\.request \? await loadBrandBriefs\(\{ request: toolCtx\.request, authHeader: toolCtx\.authHeader \}\) : \[\];/);
+  // 턴마다 한 번 읽되, 그쪽이 안에서 한 호출은 이 요청의 서브요청 몫에서 뺀다(2026-12-12).
+  assert.match(orch, /const cachedBrands = toolCtx\?\.request\s*\? await withSelfCalls\(\{[^}]*\}, 2,\s*\(\) => loadBrandBriefs\(\{ request: toolCtx\.request, authHeader: toolCtx\.authHeader \}\)\)\s*: \[\];/);
   assert.match(orch, /companyBrands: cachedBrands,/);
   assert.match(orch, /companyBrands\?: BrandBrief\[\];/);
 });

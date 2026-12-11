@@ -143,6 +143,7 @@ export const onRequestPost: PagesFunction = async ({ request, env, waitUntil }) 
           onJobReady: (payload?: any) => sse({ type: "job_ready", payload }),
           onUiAction: (action: any) => sse({ type: "ui_action", action }),
           subrequestsLeft: budget.left,
+          subrequestsForgive: budget.forgive,
         };
         const produced: any = resume
           ? await runGroupChat(env, deps, { resumeRuns: resume.runs })
