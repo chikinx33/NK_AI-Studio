@@ -156,3 +156,10 @@ test("API 는 읽기·쓰기 모두 접근 확인을 거치고, 유료 단계는
   assert.match(read("prototype/core.js"), /top_aerial360_label: '360 Background'/);
   assert.match(read("prototype/core.js"), /top_aerial360_label: '360 배경'/);
 });
+
+test("시각은 어느 브라우저나 읽는 ISO 로 내준다", () => {
+  const { toDto } = load();
+  const dto = toDto({ ...draft([]), created_at: "2026-12-11 14:19:57.690704+00", started_at: null });
+  assert.equal(dto.createdAt, "2026-12-11T14:19:57.690Z");
+  assert.equal(dto.startedAt, null);
+});

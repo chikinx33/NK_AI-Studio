@@ -116,6 +116,13 @@ function framesOf(row: any): any[] {
   return Array.isArray(v) ? v : [];
 }
 
+// DB 시각("2026-12-11 14:19:57.69+00")을 어느 브라우저나 읽는 ISO 로(사파리는 옛 형식을 못 읽는다).
+const iso = (v: unknown) => {
+  if (!v) return null;
+  const t = Date.parse(String(v).replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00"));
+  return Number.isFinite(t) ? new Date(t).toISOString() : String(v);
+};
+
 export function toDto(row: any) {
   const stale = isStale(row);
   return {
@@ -132,9 +139,9 @@ export function toDto(row: any) {
     hasCanvas: !!row.canvas_object,
     frames: framesOf(row).map((f) => ({ id: String(f.id), status: String(f.status), band: f.band || null, notes: String(f.notes || ""), error: String(f.error || ""), chosen: !!row.frame_object && row.frame_object === f.object })),
     output: row.output && typeof row.output === "object" ? row.output : {},
-    createdAt: row.created_at,
-    startedAt: row.started_at || null,
-    finishedAt: row.finished_at || null,
+    createdAt: iso(row.created_at),
+    startedAt: iso(row.started_at),
+    finishedAt: iso(row.finished_at),
   };
 }
 

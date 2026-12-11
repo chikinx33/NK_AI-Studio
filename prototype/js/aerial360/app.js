@@ -248,6 +248,7 @@ void main(){
       S.placedKey = '';
       S.frameSel = '';
       clearTimeout(S.pollT);
+      history.replaceState(null, '', location.pathname);
       $$('.card').forEach((c) => c.classList.remove('on'));
       setMode('place');
     } catch (e) {
@@ -293,6 +294,7 @@ void main(){
         await call('POST', `?id=${run.id}&upload=band`, null, bb);
         S.run = run;
         S.placedKey = key;
+        history.replaceState(null, '', '?id=' + run.id);
       }
       const r = await call('POST', '', { action: 'frame', runId: S.run.id, notes: S.notes, creditIdempotencyKey: rid() });
       applyRun(r.run);
@@ -371,6 +373,10 @@ void main(){
       if (prev && active(prev)) { toast(L('다 만들었어요. 끌어서 둘러보세요', 'Done. Drag to look around')); refreshList(); }
     }
     if (prev && active(prev) && (run.status === 'error')) refreshList();
+    if (active(run) && !S.shown.startsWith(run.id + ':')) {
+      const i = run.frames.findIndex((f) => f.chosen);
+      if (i >= 0) fileBlob(run.id, 'frame-' + (i + 1)).then((b) => showPano(run.id + ':frame-' + (i + 1), b, run.frames[i].band)).catch(() => {});
+    }
     if (run.frames.some((f) => f.status === 'processing')) poll(4000);
     else if (active(run)) poll(6000);
     update();
@@ -393,6 +399,8 @@ void main(){
       const { run } = await call('GET', '?id=' + encodeURIComponent(id));
       S.run = null;
       S.frameSel = '';
+      S.placedKey = '';
+      history.replaceState(null, '', '?id=' + run.id);
       S.shown = '';
       hasPano = 0;
       mode = 'view';
@@ -556,7 +564,7 @@ void main(){
 
     const stage = !r || r.status === 'draft' ? (frames.some((f) => f.status === 'done') ? 2 : 1) : r.status === 'done' ? 4 : 3;
     $('#s1').className = editing ? (stage === 1 ? 'now' : '') : 'off';
-    $('#s2').className = editing ? (stage === 2 || drawing ? 'now' : '') : 'off';
+    $('#s2').className = editing || frames.length ? (stage === 2 || drawing ? 'now' : '') : 'off';
     $('#s3').className = r && !draft ? (stage === 3 ? 'now' : '') : 'off';
     $('#s4').className = r && r.status === 'done' ? 'now' : 'off';
 
@@ -590,7 +598,8 @@ void main(){
     if (active(r)) {
       const st = Number(r.step) || 0, total = Number(r.total) || 7;
       $('#barv').style.width = st ? Math.min(100, ((st - 0.5) / total) * 100) + '%' : '3%';
-      $('#step').textContent = st ? `${st}/${total} ${total === 7 && STEPS[st - 1] ? STEPS[st - 1] : r.label}` : L('GPU 준비 중', 'Starting the GPU');
+      $('#step').textContent = st ? `${st}/${total} ${total === 7 && STEPS[st - 1] ? STEPS[st - 1] : r.label}`
+        : r.phase === 'load' ? L('모델 불러오는 중', 'Loading models') : L('GPU 준비 중', 'Starting the GPU');
       tick();
     }
     const made = $('#madeLine');
