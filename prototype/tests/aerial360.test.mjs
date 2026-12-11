@@ -19,6 +19,7 @@ function load(extra = {}) {
     module, exports: module.exports, JSON, Date, Math, Number, String, Object, Array, crypto: globalThis.crypto, console,
     AERIAL360_FRAME_MODEL: "openai/gpt-image-2/edit",
     aerial360GpuUsd: (s) => s * 0.001,
+    AERIAL360_GPU: { maxSec: 900 },
     creditsForUsd: (usd) => Math.ceil(usd * 130),
     ...extra,
   }, { filename: "_engine.ts" });
@@ -64,7 +65,8 @@ const draft = (frames) => ({ id: ID, user_id: "u", status: "draft", root: "users
 
 test("다 그린 틀이 있어야 작업을 띄우고, 다른 작업이 돌고 있으면 띄우지 않는다", async () => {
   let launched = 0;
-  const lib = load({ issueSessionToken: async () => ({ token: "t" }), runCloudRunJob: async () => { launched += 1; return "exec"; } });
+  const timeouts = [];
+  const lib = load({ issueSessionToken: async () => ({ token: "t" }), runCloudRunJob: async (env, job, a) => { launched += 1; timeouts.push(a.timeoutSec); return "exec"; } });
   const sqlWith = (activeRows) => async (q, p) => {
     if (q.startsWith("SELECT * FROM aerial360_runs WHERE user_id")) return activeRows;
     if (q.startsWith("UPDATE aerial360_runs SET status = 'queued'")) return [{ ...draft([]), status: "queued", frame_object: p[2] }];
@@ -82,6 +84,7 @@ test("다 그린 틀이 있어야 작업을 띄우고, 다른 작업이 돌고 �
   assert.equal(ok.ok, true);
   assert.equal(ok.jobId, "aerial360:" + ID);
   assert.equal(launched, 1);
+  assert.deepEqual(timeouts, [900]);   // 실행 제한 = 예약 상한(15분)
 });
 
 test("작업이 끝나면 보고한 GPU 시간으로 정산하고, 실패하면 돌려준다. 끝난 작업의 늦은 보고는 받지 않는다", async () => {
@@ -136,7 +139,11 @@ test("GPU 원가는 공식 단가 × 2등급 보정, 크레딧 예약은 최대�
   const frame = rates.quoteCredits("aerial360_frame", {}, {});
   const render = rates.quoteCredits("aerial360_render", {}, {});
   assert.equal(frame.credits, 39);
-  assert.equal(render.credits, 131);
+  assert.equal(render.credits, 67);   // 2026-12-12 엔케님: 예약 상한 15분
+  assert.equal(AERIAL360_GPU.maxSec, 15 * 60);
+  // 예약 상한과 실제 실행 제한이 어긋나면 덜 받거나 작업이 잘린다: 실행 때 같은 값을 넘긴다
+  assert.match(read("prototype/functions/api/aerial360/_engine.ts"), /timeoutSec: AERIAL360_GPU\.maxSec/);
+  assert.match(read("prototype/functions/api/agent/_motion-cloud.ts"), /timeout: `\$\{Math\.round\(args\.timeoutSec\)\}s`/);
   assert.equal(frame.basis.metered, true);
 });
 

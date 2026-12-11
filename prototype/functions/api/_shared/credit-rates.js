@@ -174,7 +174,7 @@ export function quoteCredits(feature, body, env) {
     credits = creditsForUsd(AERIAL360_FRAME_BOUND_USD);
     basis = { model: AERIAL360_FRAME_MODEL, maxUsd: AERIAL360_FRAME_BOUND_USD, metered: true, usdPerCredit: USD_PER_CREDIT, margin: CREDIT_MARGIN };
   } else if (key === "aerial360_render") {
-    // GPU 작업 한 번. 예약은 제한 시간(30분)을 다 쓴 원가, 끝나면 작업이 보고한 실제 시간으로 정산한다(aerial360/_engine.ts).
+    // GPU 작업 한 번. 예약은 제한 시간(15분)을 다 쓴 원가, 끝나면 작업이 보고한 실제 시간으로 정산한다(aerial360/_engine.ts).
     const usd = aerial360GpuBoundUsd();
     credits = creditsForUsd(usd);
     basis = { gpu: "nvidia-l4", maxSeconds: AERIAL360_GPU.maxSec, maxUsd: usd, metered: true, usdPerCredit: USD_PER_CREDIT, margin: CREDIT_MARGIN };

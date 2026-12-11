@@ -9,7 +9,7 @@
     var NK = window.NK || (window.NK = {});
     var config = NK.config || (NK.config = {});
 
-    config.APP_VERSION = '3.2113';
+    config.APP_VERSION = '3.2114';
 
     // Storage Keys
     config.KEYS = {

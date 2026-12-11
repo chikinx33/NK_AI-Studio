@@ -126,7 +126,8 @@ export async function runMotionCloudJob(env: any, args: { job: keyof typeof MOTI
 }
 
 // 뮤직 엔진(music-studio)도 같은 방식으로 실행한다
-export async function runCloudRunJob(env: any, jobPath: string, args: { runId: string; token: string; origin: string }) {
+// timeoutSec 를 주면 그 실행만 제한 시간을 바꾼다(작업 기본값보다 짧게 잘라 예약액과 맞출 때).
+export async function runCloudRunJob(env: any, jobPath: string, args: { runId: string; token: string; origin: string; timeoutSec?: number }) {
   const gcs = resolveGcsEnv(env);
   const accessToken = await getGoogleAccessToken({
     clientEmail: gcs.clientEmail,
@@ -145,6 +146,7 @@ export async function runCloudRunJob(env: any, jobPath: string, args: { runId: s
             { name: "NK_SITE_ORIGIN", value: args.origin },
           ],
         }],
+        ...(args.timeoutSec ? { timeout: `${Math.round(args.timeoutSec)}s` } : {}),
       },
     }),
   });

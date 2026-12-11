@@ -11,12 +11,12 @@ import { atlasCalculateUsd, recordCost, recordUnpriced } from "../_shared/usage-
 import { atlasOutputs, atlasPredictionId, submitAtlasGeneration } from "../_shared/atlas-cloud";
 import { settleCreditOperation, settleCreditOperationActual, settleDeferredCreditFromResponse } from "../_shared/credits";
 import { creditsForUsd } from "../_shared/video-pricing.ts";
-import { AERIAL360_FRAME_MODEL, aerial360GpuUsd } from "../_shared/aerial360-pricing.js";
+import { AERIAL360_FRAME_MODEL, AERIAL360_GPU, aerial360GpuUsd } from "../_shared/aerial360-pricing.js";
 
 type SqlFn = (sql: string, params?: any[]) => Promise<any[]>;
 
 export const AERIAL_JOB = "projects/arboreal-lane-477616-d4/locations/asia-southeast1/jobs/nk-aerial360";
-// 작업 제한 30분 + GPU 자리를 기다리는 시간
+// 작업 제한 15분(AERIAL360_GPU.maxSec) + GPU 자리를 기다리는 시간
 const TOKEN_TTL_SEC = 90 * 60;
 // 작업은 30초마다 살아 있다고 알린다. GPU 자리를 기다리는 동안은 보고가 없다.
 const STALE_MS = 15 * 60 * 1000;
@@ -328,7 +328,7 @@ export async function startRun(sql: SqlFn, env: any, args: { userId: string; ori
   if (!rows[0]) return { ok: false as const, status: 409, error: "aerial360_not_draft" };
   try {
     const { token } = await issueSessionToken(args.userId, env, TOKEN_TTL_SEC, { persistent: false });
-    const execution = await runCloudRunJob(env, AERIAL_JOB, { runId: String(row.id), token, origin: args.origin });
+    const execution = await runCloudRunJob(env, AERIAL_JOB, { runId: String(row.id), token, origin: args.origin, timeoutSec: AERIAL360_GPU.maxSec });
     const updated = await sql("UPDATE aerial360_runs SET execution = $2 WHERE id = $1 RETURNING *", [row.id, execution]);
     return { ok: true as const, run: toDto(updated[0] || rows[0]), jobId: RENDER_JOB_PREFIX + row.id };
   } catch (error: any) {
