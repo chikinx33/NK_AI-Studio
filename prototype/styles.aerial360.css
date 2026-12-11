@@ -39,6 +39,12 @@ svg.ic{width:18px;height:18px;stroke-width:2;display:block;flex:none}
 #tools button:hover,.seg button:hover{color:var(--fg)}#tools button[aria-pressed=true]{color:var(--fg);background:var(--s3)}
 .seg{position:absolute;left:12px;bottom:12px;display:flex;gap:4px}
 .seg button[aria-pressed=true]{background:var(--fg);color:var(--bg)}
+/* 그리드: 고른 비율 틀 밖을 반투명 검정으로 가린다(틀 안 = 스냅샷 영역). 끌기를 막지 않게 pointer-events 없음 */
+#frame{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none;box-shadow:0 0 0 200vmax rgba(0,0,0,.65);outline:1px solid rgba(255,255,255,.35);z-index:1}
+#frame.flash{animation:snapflash .35s ease-out}@keyframes snapflash{from{background:rgba(255,255,255,.5)}to{background:transparent}}
+#stage{overflow:hidden}#hint,#tools,.seg{z-index:2}
+#ratios{left:auto;right:12px;bottom:52px}
+#tools{flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 24px)}
 
 /* 오른쪽: 단계 */
 #panel{border-left:1px solid var(--line);background:var(--s1);overflow:auto;padding:6px 18px 28px}

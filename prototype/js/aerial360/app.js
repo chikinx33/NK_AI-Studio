@@ -1,5 +1,6 @@
 // 360 배경 화면(aerial360.html): 그림 올리기 → 자리 맞추기 → 360도 틀(Atlas GPT) 고르기 → GPU 작업 진행 → 360 보기·내려받기.
 // 서버는 /api/aerial360/run(functions/api/aerial360). 360 보기는 WebGL2 셰이더 한 장(Aerial360 저장소 web/app.js 와 같은 식).
+// 엔케님 규칙(2026-12-11): 이 화면을 고치면 PC판(F:\NKW\App\Aerial360\web)도 함께 고친다. 지시가 한쪽만 말해도 두 판을 같이 맞춘다.
 ;(function () {
   'use strict';
   const NK = window.NK;
@@ -28,7 +29,9 @@
     download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
     spin: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
     full: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
-    front: '<circle cx="12" cy="12" r="10"/><line x1="22" x2="18" y1="12" y2="12"/><line x1="6" x2="2" y1="12" y2="12"/><line x1="12" x2="12" y1="6" y2="2"/><line x1="12" x2="12" y1="22" y2="18"/>',
+    home: '<line x1="2" x2="5" y1="12" y2="12"/><line x1="19" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="5"/><line x1="12" x2="12" y1="19" y2="22"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/>',
+    grid: '<rect width="12" height="20" x="6" y="2" rx="2"/><rect width="20" height="12" x="2" y="6" rx="2"/>',
+    snap: '<path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/>',
     spark: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>',
     stop: '<rect width="14" height="14" x="5" y="5" rx="2"/>',
   };
@@ -195,12 +198,16 @@ void main(){
     if (spin && !drag) { cam.yaw += 0.06; dirty = true; }
     if (!dirty) return;
     dirty = false;
+    draw(w, h, Math.tan(cam.fov * Math.PI / 360));
+  }
+  // w×h 에 지금 시점을 그린다. tfov = 세로 반화각의 tan(스냅샷은 틀 높이만큼 좁혀 부른다).
+  function draw(w, h, tfov) {
     gl.viewport(0, 0, w, h);
     const sw = S.src ? S.src.w : 16, sh = S.src ? S.src.h : 9;
     const sTx = Math.tan(S.hfov * Math.PI / 360), sTy = sTx * sh / sw;
     gl.uniform2f(U.res, w, h);
     gl.uniform1f(U.yaw, cam.yaw * Math.PI / 180); gl.uniform1f(U.pitch, cam.pitch * Math.PI / 180);
-    gl.uniform1f(U.tfov, Math.tan(cam.fov * Math.PI / 360));
+    gl.uniform1f(U.tfov, tfov);
     gl.uniform1i(U.mode, mode === 'place' ? 1 : 0);
     gl.uniform1f(U.hasPano, hasPano); gl.uniform1f(U.hasSrc, hasSrc);
     gl.uniform1f(U.sPitch, S.pitch * Math.PI / 180); gl.uniform1f(U.sTx, sTx); gl.uniform1f(U.sTy, sTy);
@@ -230,8 +237,69 @@ void main(){
   function setMode(m) {
     mode = m;
     dirty = true;
-    if (m === 'place') { cam.yaw = 0; cam.pitch = S.pitch; cam.fov = Math.min(110, S.hfov + 40); }
+    if (m === 'place') defaultView();
     update();
+  }
+  // 기본 뷰: 돌리거나 확대한 시점을 처음으로. 360 보기는 수평 정면 90°, 자리 맞추기는 원본이 다 보이는 시점(PC판 defaultView 와 같다).
+  function defaultView() {
+    cam.yaw = 0;
+    if (mode === 'place') { cam.pitch = S.pitch; cam.fov = Math.min(110, S.hfov + 40); }
+    else { cam.pitch = 0; cam.fov = 90; }
+    dirty = true;
+  }
+
+  // ---------------- 그리드·스냅샷(PC판과 같은 규격) ----------------
+  // 그리드: 화면 가운데 고른 비율 틀, 밖은 반투명 검정. 스냅샷: 틀 안을 화면 밖에서 고화질로 다시 그려 클립보드에 복사.
+  const RATIOS = { '16:9': [1920, 1080], '9:16': [1080, 1920], '1:1': [1440, 1440] };
+  let ratio = '16:9', gridOn = false;
+  try { if (RATIOS[localStorage.getItem('nk_a360_ratio')]) ratio = localStorage.getItem('nk_a360_ratio'); } catch (e) { /* 기본 16:9 */ }
+  function frameBox() {   // 틀 크기(CSS px). 화면 가운데라 시점 중심이 같다.
+    const cv = $('#view'), [rw, rh] = RATIOS[ratio];
+    const k = Math.min(cv.clientWidth * 0.86 / rw, cv.clientHeight * 0.80 / rh);
+    return [rw * k, rh * k];
+  }
+  function layoutFrame() {
+    const f = $('#frame');
+    if (!f) return;
+    const [w, h] = frameBox();
+    f.style.width = w + 'px'; f.style.height = h + 'px';
+    f.hidden = !gridOn;
+    $('#grid').setAttribute('aria-pressed', String(gridOn));
+    $('#ratios').hidden = !gridOn;
+    $$('#ratios button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.r === ratio)));
+  }
+  async function snapshot() {
+    if (!gl) return;
+    const cv = $('#view'), [W, H] = RATIOS[ratio], [, fh] = frameBox();
+    if (!cv.clientHeight) return;
+    const tfov = Math.tan(cam.fov * Math.PI / 360) * fh / cv.clientHeight;   // 틀 높이만큼 좁힌 화각
+    gl.activeTexture(gl.TEXTURE2);   // 파노라마·원본(0·1번)을 건드리지 않게 빈 자리에
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    draw(W, H, tfov);
+    const px = new Uint8Array(W * H * 4);
+    gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fb); gl.deleteTexture(t);
+    dirty = true;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const cx = c.getContext('2d'), img = cx.createImageData(W, H), row = W * 4;
+    for (let y = 0; y < H; y++) img.data.set(px.subarray((H - 1 - y) * row, (H - y) * row), y * row);   // GL 은 아래 줄부터 읽힌다
+    cx.putImageData(img, 0, 0);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    const f = $('#frame'); f.hidden = false; f.classList.remove('flash'); void f.offsetWidth; f.classList.add('flash');
+    setTimeout(() => { f.classList.remove('flash'); f.hidden = !gridOn; }, 400);
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      toast(L(`스냅샷 복사함 · ${ratio} · ${W}×${H}`, `Snapshot copied · ${ratio} · ${W}×${H}`));
+    } catch (e) {   // 복사가 막히면 파일로 받는다
+      const base = String((S.run && S.run.name) || (S.src && S.src.name) || 'aerial360').replace(/\.[a-z0-9]+$/i, '').replace(/[\\/:*?"<>|]+/g, '_');
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+      a.download = `${base}_${ratio.replace(':', 'x')}.png`; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      toast(L(`복사가 막혀 파일로 받았어요 · ${W}×${H}`, `Copy blocked, saved as a file · ${W}×${H}`));
+    }
   }
 
   /* ── 그림 올리기·자리 맞추기 ── */
@@ -444,8 +512,12 @@ void main(){
     <div id="empty"><b>${L('그림 한 장으로 360도 배경을 만들어요', 'Turn one picture into a 360° background')}</b><span>${L('왼쪽에서 그림을 올려 주세요', 'Upload a picture on the left')}</span></div>
     <div id="hint" hidden></div>
     <div class="seg" id="modes" hidden><button data-mode="place">${L('자리 맞추기', 'Placement')}</button><button data-mode="view">${L('360 보기', '360 view')}</button></div>
+    <div id="frame" hidden></div>
+    <div class="seg" id="ratios" hidden><button data-r="16:9">16:9</button><button data-r="9:16">9:16</button><button data-r="1:1">1:1</button></div>
     <div id="tools" hidden>
-      <button id="front">${ic('front')}${L('정면', 'Front')}</button>
+      <button id="grid" aria-pressed="false" title="${L('화면 비율 틀 보기', 'Show an aspect-ratio frame')}">${ic('grid')}${L('그리드', 'Grid')}</button>
+      <button id="snap" title="${L('틀 안을 고화질로 복사', 'Copy the framed area in high quality')}">${ic('snap')}${L('스냅샷', 'Snapshot')}</button>
+      <button id="home" title="${L('처음 시점으로(0 키)', 'Back to the starting view (0 key)')}">${ic('home')}${L('기본 뷰', 'Default view')}</button>
       <button id="spin" aria-pressed="false">${ic('spin')}${L('돌기', 'Spin')}</button>
       <button id="full">${ic('full')}${L('전체 화면', 'Full screen')}</button>
     </div>
@@ -509,11 +581,17 @@ void main(){
     $('#dlPng').onclick = () => download('pano.png', 'png');
     $('#dlJpg').onclick = () => download('pano.jpg', 'jpg');
     $$('#modes button').forEach((b) => { b.onclick = () => setMode(b.dataset.mode); });
-    $('#front').onclick = () => { cam.yaw = 0; cam.pitch = mode === 'place' ? S.pitch : 0; dirty = true; };
+    $('#home').onclick = defaultView;
+    $('#grid').onclick = () => { gridOn = !gridOn; layoutFrame(); };
+    $$('#ratios button').forEach((b) => { b.onclick = () => { ratio = b.dataset.r; try { localStorage.setItem('nk_a360_ratio', ratio); } catch (e) { /* 기억 못 해도 그만 */ } layoutFrame(); }; });
+    $('#snap').onclick = () => { snapshot().catch((e) => toast(L('스냅샷을 찍지 못했어요', 'Snapshot failed') + ' · ' + (e && e.message || e))); };
+    addEventListener('resize', layoutFrame);
+    layoutFrame();
     $('#spin').onclick = () => { spin = !spin; $('#spin').setAttribute('aria-pressed', String(spin)); };
     $('#full').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $('#stage').requestFullscreen());
     addEventListener('keydown', (e) => {
       if (e.target.matches('input, textarea')) return;
+      if (e.key === 'Home' || e.key === '0') { defaultView(); return; }
       const step = { ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, 5], ArrowDown: [0, -5] }[e.key];
       if (step) { cam.yaw += step[0]; cam.pitch = Math.max(-89.9, Math.min(89.9, cam.pitch + step[1])); dirty = true; }
     });
@@ -560,7 +638,7 @@ void main(){
     hint.hidden = !(S.src || r);
     if (mode === 'place') hint.innerHTML = L('그림 속 지평선을 <em>파란 선</em>에 맞춰 주세요', 'Line up the horizon with the <em>blue line</em>');
     else if (draft && S.frameSel) hint.textContent = L(`틀 ${frames.findIndex((f) => f.id === S.frameSel) + 1} 미리보기 · 끌어서 둘러보세요`, `Frame ${frames.findIndex((f) => f.id === S.frameSel) + 1} preview · drag to look around`);
-    else hint.textContent = L('끌어서 둘러보기 · 휠로 확대', 'Drag to look around · scroll to zoom');
+    else hint.textContent = L('끌어서 둘러보기 · 휠로 확대 · 0 키는 기본 뷰', 'Drag to look around · scroll to zoom · 0 for default view');
 
     const stage = !r || r.status === 'draft' ? (frames.some((f) => f.status === 'done') ? 2 : 1) : r.status === 'done' ? 4 : 3;
     $('#s1').className = editing ? (stage === 1 ? 'now' : '') : 'off';

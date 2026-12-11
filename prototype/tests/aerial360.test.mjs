@@ -163,3 +163,15 @@ test("시각은 어느 브라우저나 읽는 ISO 로 내준다", () => {
   assert.equal(dto.createdAt, "2026-12-11T14:19:57.690Z");
   assert.equal(dto.startedAt, null);
 });
+
+test("360 보기 도구는 PC판과 같다: 기본 뷰(0·Home 키)·그리드(16:9·9:16·1:1)·스냅샷, 한/영 문구", () => {
+  const app = read("prototype/js/aerial360/app.js");
+  for (const id of ["#home", "#grid", "#snap", "#frame", "#ratios"]) assert.ok(app.includes(`id="${id.slice(1)}"`), id);
+  assert.ok(!app.includes('id="front"'), "옛 정면 버튼은 기본 뷰로 합쳤다");
+  assert.match(app, /L\('기본 뷰', 'Default view'\)/);
+  assert.match(app, /L\('그리드', 'Grid'\)/);
+  assert.match(app, /L\('스냅샷', 'Snapshot'\)/);
+  assert.match(app, /'16:9': \[1920, 1080\], '9:16': \[1080, 1920\], '1:1': \[1440, 1440\]/);
+  assert.match(app, /e\.key === 'Home' \|\| e\.key === '0'/);
+  assert.match(app, /PC판\(F:\\NKW\\App\\Aerial360\\web\)도 함께 고친다/);
+});
