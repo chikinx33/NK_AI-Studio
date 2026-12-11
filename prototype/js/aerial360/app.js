@@ -403,8 +403,11 @@ void main(){
   }
   async function refreshList() {
     try {
-      S.list = (await call('GET', '')).runs || [];
-    } catch (e) { return; }
+      drawList((await call('GET', '')).runs || []);
+    } catch (e) { /* 목록은 다음에 다시 */ }
+  }
+  function drawList(runs) {
+    S.list = runs;
     const box = $('#list');
     box.innerHTML = S.list.length ? '' : `<div class="empty-list">${L('아직 만든 360도가 없어요', 'No panoramas yet')}</div>`;
     for (const r of S.list) {
@@ -611,16 +614,17 @@ void main(){
       location.replace('/app?returnTo=' + encodeURIComponent('/aerial360.html' + location.search));
       return;
     }
-    if (!NK.auth.isMaster()) {
-      document.body.innerHTML = `<div class="gate"><b>${L('아직 준비 중인 화면이에요', 'This page is not open yet')}</b><a class="btn" href="/app">${L('NKStudio로', 'Back to NKStudio')}</a></div>`;
-      return;
-    }
-    shell();
-    initGL();
-    update();
-    refreshList();
-    const id = new URLSearchParams(location.search).get('id');
-    if (id) openRun(id);
+    // 공개 전에는 서버가 마스터·마스터 자원 공유 계정만 받는다(403 이면 막는다)
+    call('GET', '').then((j) => {
+      shell();
+      initGL();
+      update();
+      drawList(j.runs || []);
+      const id = new URLSearchParams(location.search).get('id');
+      if (id) openRun(id);
+    }, (e) => {
+      document.body.innerHTML = `<div class="gate"><b>${e.status === 403 ? L('아직 준비 중인 화면이에요', 'This page is not open yet') : errText(e)}</b><a class="btn" href="/app">${L('NKStudio로', 'Back to NKStudio')}</a></div>`;
+    });
   }
   boot();
 })();

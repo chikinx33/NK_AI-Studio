@@ -1,5 +1,5 @@
 // /api/aerial360/run — 그림 한 장 → 360도 파노라마(Aerial360). 약속 문서: Aerial360 저장소 docs/NK연동.md.
-// 지금은 마스터 계정 전용(가격·외부 공개는 엔케님 승인 뒤 OPEN_TO_MEMBERS 로 연다).
+// 지금은 마스터와 마스터 자원 공유 계정 전용(가격·외부 공개는 엔케님 승인 뒤 OPEN_TO_MEMBERS 로 연다).
 //
 // GET                       → 내 목록(만든 것)
 // GET ?id=…                 → 실행 하나(그리는 중인 틀은 이때 Atlas 에 묻는다)
@@ -12,7 +12,7 @@
 // POST { action: "report", runId, … }            → 클라우드 작업의 보고
 // POST { action: "cancel", runId }               → 멈추기(돈 GPU 시간만 받는다)
 import { authorizeRequest } from "../_shared/auth.js";
-import { requireMaster } from "../_shared/admin-users";
+import { requireMaster, usesMasterResources } from "../_shared/admin-users";
 import { resolveGcsEnv, signGcsObjectUrl } from "../_shared/gcs.js";
 import { buildUserRoot, sanitizeUserId } from "../_shared/storage";
 import { withCreditCharge } from "../_shared/credits";
@@ -33,7 +33,8 @@ export const onRequestOptions: PagesFunction = async ({ request }) =>
 async function open(request: Request, env: any) {
   const auth = await authorizeRequest(request, env);
   if (!auth.ok) return { error: auth.error, status: auth.status };
-  if (!OPEN_TO_MEMBERS && !requireMaster(env, auth.userId)) return { error: "aerial360_master_only", status: 403 };
+  // 공개 전: 마스터와 마스터 자원을 같이 쓰는 엔케님 본인의 다른 계정(raviok 등)만
+  if (!OPEN_TO_MEMBERS && !requireMaster(env, auth.userId) && !(await usesMasterResources(env, auth.userId))) return { error: "aerial360_master_only", status: 403 };
   const sql = getSql(env);
   if (!sql) return { error: "DB를 사용할 수 없습니다.", status: 503 };
   await ensureAerialSchema(sql);
