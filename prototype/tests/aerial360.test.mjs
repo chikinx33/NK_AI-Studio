@@ -148,6 +148,8 @@ test("GPU 작업 번호는 Atlas 정기 정산이 Atlas 에 묻지 않는다", a
 
 test("API 는 읽기·쓰기 모두 접근 확인을 거치고, 유료 단계는 크레딧 래퍼를 지난다", () => {
   const source = read("prototype/functions/api/aerial360/run.ts");
+  assert.match(source, /const OPEN_TO_MEMBERS = true;/);   // 2026-12-11 회원 공개
+  assert.match(read("prototype/script.js"), /aerialIcon\.classList\.toggle\('hidden', !loggedIn\)/);
   assert.match(source, /OPEN_TO_MEMBERS && !requireMaster\(env, auth\.userId\) && !\(await usesMasterResources\(env, auth\.userId\)\)/);
   assert.match(source, /feature: "aerial360_frame", deferAccepted: true, metered: true/);
   assert.match(source, /feature: "aerial360_render", deferAccepted: true/);

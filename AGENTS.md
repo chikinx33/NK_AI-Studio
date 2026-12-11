@@ -21,7 +21,7 @@ Working rules for this repository:
 - Use the existing production release path: push `main` to GitHub, then verify the resulting Cloudflare Pages deployment at `https://nkstudio.org`. Do not report deployment complete until the live version and changed assets are verified.
 - If tests, authentication, deployment, or automatic approval review actually block release, resolve the blocker where possible and report the exact remaining blocker. Do not interpret a prior file count as a limit on this standing authorization.
 - Prefer understanding the root cause of issues before applying localized fixes.
-- 360 배경(Aerial360, `prototype/aerial360.html`, `prototype/js/aerial360/`, `/api/aerial360/run`)은 마스터 전용 초안이다. 연결 약속의 원본은 `F:\NKW\App\Aerial360\docs\NK연동.md`(엔진·Cloud Run 작업 `nk-aerial360`은 그 저장소가 맡는다). 틀 프롬프트는 엔진의 `ENGINE_PROMPT`와 같아야 하고(시험이 비교), 회원 공개는 가격 승인 뒤 `run.ts`의 `OPEN_TO_MEMBERS`로 연다. GPU 단가는 `_shared/aerial360-pricing.js` 한 곳. **이 화면을 고치면 PC판(`F:\NKW\App\Aerial360\web`)도 함께 고친다**(엔케님 2026-12-11 지시, 지시가 한쪽만 말해도 두 판을 같이 맞춘다).
+- 360 배경(Aerial360, `prototype/aerial360.html`, `prototype/js/aerial360/`, `/api/aerial360/run`)은 회원에게 열려 있다(2026-12-11 엔케님 「56C로 공개」, 끄려면 `run.ts`의 `OPEN_TO_MEMBERS`). 연결 약속의 원본은 `F:\NKW\App\Aerial360\docs\NK연동.md`(엔진·Cloud Run 작업 `nk-aerial360`은 그 저장소가 맡는다). 틀 프롬프트는 엔진의 `ENGINE_PROMPT`와 같아야 하고(시험이 비교). GPU 단가는 `_shared/aerial360-pricing.js` 한 곳. **이 화면을 고치면 PC판(`F:\NKW\App\Aerial360\web`)도 함께 고친다**(엔케님 2026-12-11 지시, 지시가 한쪽만 말해도 두 판을 같이 맞춘다).
 - AI 뮤직(`prototype/ai-music.html`, `prototype/js/music/`, `/api/music-studio/songs`, 마스터 전용 `/ai-music`)은 1단계 초안이며 이 저장소에서 계속 개발 중이다. 클라우드 노래 엔진(`cloud-music-engine/`)은 아직 작곡 화면에 연결되지 않았고, 유료 생성·새 라이브러리 도입은 사용자 승인 뒤에 한다.
 
 ## Imported Claude Cowork project instructions

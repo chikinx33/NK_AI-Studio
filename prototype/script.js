@@ -2806,10 +2806,10 @@
       if (aiMusicIcon) {
         aiMusicIcon.classList.toggle('hidden', !(loggedIn && NK.auth && NK.auth.isMaster && NK.auth.isMaster()));
       }
-      // 360 배경(Aerial360): 가격·외부 공개 승인 전까지 마스터에게만 노출
+      // 360 배경(Aerial360): 2026-12-11 회원 공개(장당 약 56C). 로그인한 회원 모두에게 보인다
       const aerialIcon = document.getElementById('aerial360-icon');
       if (aerialIcon) {
-        aerialIcon.classList.toggle('hidden', !(loggedIn && NK.auth && NK.auth.isMaster && NK.auth.isMaster()));
+        aerialIcon.classList.toggle('hidden', !loggedIn);
       }
 
       // AI 기업(회사) 버튼 — 'ai_company' 권한이 있는 로그인 사용자에게만 노출

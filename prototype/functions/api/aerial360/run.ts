@@ -1,5 +1,5 @@
 // /api/aerial360/run — 그림 한 장 → 360도 파노라마(Aerial360). 약속 문서: Aerial360 저장소 docs/NK연동.md.
-// 지금은 마스터와 마스터 자원 공유 계정 전용(가격·외부 공개는 엔케님 승인 뒤 OPEN_TO_MEMBERS 로 연다).
+// 2026-12-11 엔케님 가격 승인(「56C로 공개」)으로 회원에게 열었다. 회원은 크레딧을 쓰고, 마스터·자원 공유 계정은 빼고 쓴다.
 //
 // GET                       → 내 목록(만든 것)
 // GET ?id=…                 → 실행 하나(그리는 중인 틀은 이때 Atlas 에 묻는다)
@@ -24,8 +24,8 @@ import {
 
 type PagesFunction = (ctx: { request: Request; env: any }) => Promise<Response>;
 
-// 회원에게 열 때 true 로 바꾼다(크레딧 예약·정산은 이미 붙어 있다).
-const OPEN_TO_MEMBERS = false;
+// 회원 공개(2026-12-11 엔케님 승인). false 면 다시 마스터·자원 공유 계정 전용이 된다.
+const OPEN_TO_MEMBERS = true;
 
 export const onRequestOptions: PagesFunction = async ({ request }) =>
   new Response(null, { status: 204, headers: corsHeaders(request.headers.get("Origin")) });
