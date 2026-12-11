@@ -5,6 +5,7 @@
 
 import { videoCost, videoCostInputFromBody, creditsForUsd, IMAGE_UPSCALE_USD, USD_PER_CREDIT, CREDIT_MARGIN, PRICE_TABLE_DATE } from "./video-pricing.ts";
 import { LIPSYNC_MODELS, LIPSYNC_MAX_BILLED_SECONDS, lipsyncModelOf } from "./usage-cost.ts";
+import { AERIAL360_FRAME_BOUND_USD, AERIAL360_FRAME_MODEL, AERIAL360_GPU, aerial360GpuBoundUsd } from "./aerial360-pricing.js";
 
 // 음악 모델 공식 원가(2026-09-29 Atlas Cloud·ElevenLabs 표). minimax = Atlas minimax/music-2.6 곡당, lyria = 곡당, eleven = 분당.
 export const MUSIC_MODEL_USD = { minimax: 0.15, lyria: 0.08, elevenPerMinute: 0.15 };
@@ -168,6 +169,15 @@ export function quoteCredits(feature, body, env) {
       credits = Math.max(1, Math.ceil(duration / 5) * scalarRate(rates, "music_per_5_seconds"));
       basis = { durationSeconds: duration };
     }
+  } else if (key === "aerial360_frame") {
+    // 360도 틀 한 장(Atlas gpt-image-2 edit). 예약 최대 $0.30, 접수 때 Atlas 공식 견적으로 줄인다(aerial360-pricing.js).
+    credits = creditsForUsd(AERIAL360_FRAME_BOUND_USD);
+    basis = { model: AERIAL360_FRAME_MODEL, maxUsd: AERIAL360_FRAME_BOUND_USD, metered: true, usdPerCredit: USD_PER_CREDIT, margin: CREDIT_MARGIN };
+  } else if (key === "aerial360_render") {
+    // GPU 작업 한 번. 예약은 제한 시간(30분)을 다 쓴 원가, 끝나면 작업이 보고한 실제 시간으로 정산한다(aerial360/_engine.ts).
+    const usd = aerial360GpuBoundUsd();
+    credits = creditsForUsd(usd);
+    basis = { gpu: "nvidia-l4", maxSeconds: AERIAL360_GPU.maxSec, maxUsd: usd, metered: true, usdPerCredit: USD_PER_CREDIT, margin: CREDIT_MARGIN };
   } else if (key === "knowledge_index") {
     // OpenAI 임베딩 $0.02/1M 토큰. 최대 80청크(약 11.2만 자) × 글자당 최대 2토큰으로 예약, 실제는 usage.total_tokens 로 정산.
     const chars = Math.min(112000, textLength(input));

@@ -4,7 +4,8 @@
 // 앱의 공급자 작업 번호는 `{접두}:{Atlas prediction id}` 형식이다(video.ts 가 붙인다).
 
 // Atlas 를 거치지 않는 옛 작업(직접 xAI). 공급자 조회 대상이 아니다.
-const NON_ATLAS_PREFIXES = ["grok:", "grok-extend:"];
+// aerial360: 는 Cloud Run GPU 작업(aerial360/_engine.ts 가 보고를 받아 정산한다).
+const NON_ATLAS_PREFIXES = ["grok:", "grok-extend:", "aerial360:"];
 
 /** `{접두}:{Atlas prediction id}` 에서 Atlas 작업 ID 를 꺼낸다. Atlas 작업이 아니면 빈 문자열. */
 export function atlasPredictionIdOf(providerJobId) {
