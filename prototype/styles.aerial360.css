@@ -10,7 +10,7 @@ button:disabled{opacity:.45;cursor:default}
 svg.ic{width:18px;height:18px;stroke-width:2;display:block;flex:none}
 #app{height:100%;display:grid;grid-template-columns:250px minmax(0,1fr) 340px}
 
-/* 왼쪽: 올리기 + 내 360 */
+/* 왼쪽: 올리기 + 보관함 버튼 */
 #side{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line);background:var(--s1)}
 #side header{display:flex;align-items:center;gap:8px;padding:14px 14px 10px}
 #side header a{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;color:var(--mut)}#side header a:hover{background:var(--s2);color:var(--fg)}
@@ -18,14 +18,26 @@ svg.ic{width:18px;height:18px;stroke-width:2;display:block;flex:none}
 #drop{margin:4px 12px 10px;border:1.5px dashed var(--s3);border-radius:14px;padding:18px 12px;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;cursor:pointer;color:var(--mut)}
 #drop:hover,#drop.over{border-color:var(--accent);color:var(--fg);background:rgba(91,140,255,.07)}
 #drop strong{color:var(--fg)}#drop small{font-size:12px}
-#side h2{font-size:12px;font-weight:500;color:var(--dim);margin:6px 16px 6px}
-#list{flex:1;overflow:auto;padding:0 8px 12px}
-.card{display:flex;gap:10px;align-items:center;padding:7px;border-radius:11px;cursor:pointer;width:100%;text-align:left}
-.card:hover{background:var(--s2)}.card.on{background:var(--s3)}
-.card .th{width:72px;height:36px;border-radius:7px;background:var(--s2) center/cover;flex:none}
-.card b{display:block;font-weight:500;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:130px}
-.card small{font-size:11.5px;color:var(--dim)}.card small.done{color:var(--ok)}.card small.error,.card small.cancelled{color:var(--bad)}.card small.running,.card small.queued{color:var(--warn)}
-.empty-list{color:var(--dim);font-size:12.5px;padding:8px 10px}
+#menu{display:flex;flex-direction:column;gap:4px;padding:4px 12px 12px}
+#menu button{height:42px;padding:0 12px;border-radius:10px;display:flex;align-items:center;gap:10px;font-weight:500;color:var(--mut);text-align:left}
+#menu button:hover{background:var(--s2);color:var(--fg)}
+
+/* 보관함 팝업: 썸네일을 고르고 열기 */
+#lib{width:min(920px,calc(100vw - 32px));height:min(680px,calc(100dvh - 32px));padding:0;border:1px solid var(--line);border-radius:16px;background:var(--s1);color:var(--fg);overflow:hidden}
+#lib[open]{display:flex;flex-direction:column}
+#lib::backdrop{background:rgba(0,0,0,.6)}
+#lib header{display:flex;align-items:center;justify-content:space-between;padding:14px 14px 10px 20px}#lib header b{font:700 17px var(--disp)}
+#lib header button{width:36px;height:36px;border-radius:9px;display:grid;place-items:center;color:var(--mut)}#lib header button:hover{background:var(--s2);color:var(--fg)}
+#libBody{flex:1;min-height:0;overflow:auto;padding:4px 20px 16px}
+#libMsg{padding:40px 0;text-align:center}
+#libGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+#lib footer{display:flex;justify-content:flex-end;padding:12px 20px;border-top:1px solid var(--line)}#lib footer .btn{min-width:110px}
+.card{min-width:0;padding:7px;border-radius:12px;border:2px solid transparent;text-align:left;background:var(--s2)}
+.card:hover{background:var(--s3)}.card[aria-pressed=true]{border-color:var(--accent);background:var(--s3)}
+.card .th{position:relative;display:block;aspect-ratio:2/1;border-radius:8px;background:var(--bg) center/cover}
+.card .th em{position:absolute;left:6px;bottom:6px;font-style:normal;font-size:11.5px;padding:1px 7px;border-radius:6px;background:rgba(0,0,0,.7);color:var(--warn)}.card .th em.error{color:var(--bad)}
+.card b{display:block;margin:7px 3px 0;font-weight:500;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card small{display:block;margin:0 3px 2px;font-size:11.5px;color:var(--mut)}
 
 /* 가운데: 360 보기 */
 #stage{position:relative;min-width:0;min-height:0;background:#0d0f13}
@@ -81,7 +93,8 @@ textarea{width:100%;resize:vertical;min-height:66px;background:var(--bg);border:
   body{overflow:auto}
   #app{height:auto;min-height:100%;grid-template-columns:1fr;grid-template-rows:auto 58vh auto}
   #side{border-right:0;border-bottom:1px solid var(--line)}
-  #list{display:flex;gap:6px;overflow:auto;padding:0 10px 10px}#list .card{width:auto;flex:none}
+  #menu{flex-direction:row}#menu button{flex:1;justify-content:center;background:var(--s2)}
+  #libGrid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
   #stage{grid-row:2}
   #panel{border-left:0;overflow:visible}
 }

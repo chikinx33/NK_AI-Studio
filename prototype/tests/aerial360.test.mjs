@@ -67,10 +67,12 @@ test("다 그린 틀이 있어야 작업을 띄우고, 다른 작업이 돌고 �
   let launched = 0;
   const timeouts = [];
   const lib = load({ issueSessionToken: async () => ({ token: "t" }), runCloudRunJob: async (env, job, a) => { launched += 1; timeouts.push(a.timeoutSec); return "exec"; } });
+  const writes = [];
   const sqlWith = (activeRows) => async (q, p) => {
+    if (!q.startsWith("SELECT")) writes.push([q, p]);
     if (q.startsWith("SELECT * FROM aerial360_runs WHERE user_id")) return activeRows;
-    if (q.startsWith("UPDATE aerial360_runs SET status = 'queued'")) return [{ ...draft([]), status: "queued", frame_object: p[2] }];
-    if (q.startsWith("UPDATE aerial360_runs SET execution")) return [{ ...draft([]), status: "queued", execution: p[1] }];
+    if (q.startsWith("INSERT INTO aerial360_runs")) return [{ ...draft(JSON.parse(p[6])), id: p[0], root: p[4], frame_object: p[7], draft_id: p[10], status: "queued" }];
+    if (q.startsWith("UPDATE aerial360_runs SET execution")) return [{ ...draft([]), id: p[0], draft_id: ID, status: "queued", execution: p[1] }];
     return [];
   };
   const args = (row) => ({ userId: "u", origin: "o", row, frameId: "f1" });
@@ -82,7 +84,15 @@ test("다 그린 틀이 있어야 작업을 띄우고, 다른 작업이 돌고 �
   assert.equal(launched, 0);
   const ok = await lib.startRun(sqlWith([]), {}, args(ready));
   assert.equal(ok.ok, true);
-  assert.equal(ok.jobId, "aerial360:" + ID);
+  // 초안은 그대로 두고 완성본을 새 줄·새 폴더로 만든다(2026-12-14)
+  assert.notEqual(ok.run.id, ID);
+  assert.equal(ok.run.draftId, ID);
+  assert.equal(ok.jobId, "aerial360:" + ok.run.id);
+  const [insert, p] = writes[0];
+  assert.match(insert, /^INSERT INTO aerial360_runs/);
+  assert.equal(p[4], "users/u/aerial360/" + ok.run.id);
+  assert.deepEqual(JSON.parse(p[6]).map((f) => f.id), ["f1"]);
+  assert.ok(writes.every(([q, v]) => q.startsWith("INSERT") || v[0] !== ID), "초안 줄은 건드리지 않는다");
   assert.equal(launched, 1);
   assert.deepEqual(timeouts, [900]);   // 실행 제한 = 예약 상한(15분)
 });
@@ -183,4 +193,27 @@ test("360 보기 도구는 PC판과 같다: 기본 뷰(0·Home 키)·그리드(1
   assert.match(app, /'16:9': \[1920, 1080\], '9:16': \[1080, 1920\], '1:1': \[1440, 1440\]/);
   assert.match(app, /e\.key === 'Home' \|\| e\.key === '0'/);
   assert.match(app, /PC판\(F:\\NKW\\App\\Aerial360\\web\)도 함께 고친다/);
+});
+
+test("보관함: 초안과 완성본을 따로 내주고, 한 쪽이 넘치면 더 있다고 알린다", async () => {
+  const { listRuns, LIST_PAGE, saveUpload, fileObject } = load({ signGcsObjectUrl: async () => ({ url: "https://x" }), fetch: async () => ({ ok: true }) });
+  const asked = [];
+  const sql = async (q, p) => { asked.push([q, p]); return Array.from({ length: LIST_PAGE + 1 }, () => draft([{ id: "a", status: "done", object: "o" }])); };
+  const drafts = await listRuns(sql, {}, "u", "draft", 24);
+  assert.equal(drafts.runs.length, LIST_PAGE);
+  assert.equal(drafts.more, true);
+  assert.match(asked[0][0], /user_id = \$1 AND deleted_at IS NULL AND status = 'draft'/);
+  assert.deepEqual([...asked[0][1]], ["u", 24]);
+  await listRuns(async (q, p) => { asked.push([q, p]); return []; }, {}, "u", "made", -5);
+  assert.match(asked[1][0], /status NOT IN \('draft','cancelled'\)/);
+  assert.equal(asked[1][1][1], 0);
+  // 초안 썸네일은 틀을 그린 뒤에도 올릴 수 있다(JPG 만)
+  const row = draft([{ id: "a", status: "done", object: "o" }]);
+  assert.equal((await saveUpload(async () => [], {}, row, "thumb", "image/jpeg", new ArrayBuffer(9))).ok, true);
+  assert.equal((await saveUpload(async () => [], {}, row, "thumb", "image/png", new ArrayBuffer(9))).status, 415);
+  assert.equal(fileObject({ ...row, thumb_object: "t.jpg" }, "thumb"), "t.jpg");
+  const app = read("prototype/js/aerial360/app.js");
+  for (const id of ["openDrafts", "openMade", "lib", "libOpen", "libMore", "toDraft"]) assert.ok(app.includes(`id="${id}"`), id);
+  assert.match(app, /L\('초안', 'Drafts'\)/);
+  assert.match(app, /L\('완성본', 'Finished'\)/);
 });

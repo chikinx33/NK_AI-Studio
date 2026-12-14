@@ -2,6 +2,7 @@
 //
 // 흐름: 브라우저가 원본·캔버스를 올린다(draft) → 사이트가 Atlas GPT 로 360도 틀을 그린다(틀은 여러 장, 사용자가 고른다)
 //   → 고른 틀로 Cloud Run 작업 nk-aerial360(L4) 을 띄운다(queued) → 작업이 입력을 받아 보고하며 8K 파노라마를 서명 주소로 올린다(done).
+// 보관(2026-12-14 엔케님): 초안(draft)과 완성본은 서로 다른 줄이다. 만들기는 초안을 바꾸지 않고 완성본 줄을 새로 만든다(draft_id 로 이어짐).
 // 크레딧: 틀 한 장마다 aerial360_frame(Atlas 견적), 작업 한 번에 aerial360_render(작업이 보고한 GPU 시간). credit-rates.js·aerial360-pricing.js.
 import { issueSessionToken } from "../_shared/auth.js";
 import { ensureSchemaOnce } from "../_shared/schema-marks.js";
@@ -29,7 +30,7 @@ export const FRAME_JOB_PREFIX = "aerial360-frame:";
 export const FRAME_SIZE = "2560x1280";
 export const BAND_SIZE = "2560x1088";
 export const FRAME_BAND = Object.freeze({ top: 96, height: 1088, fullHeight: 1280 });
-export const UPLOAD_LIMITS: Record<string, number> = { source: 25 * 1024 * 1024, canvas: 16 * 1024 * 1024, band: 16 * 1024 * 1024 };
+export const UPLOAD_LIMITS: Record<string, number> = { source: 25 * 1024 * 1024, canvas: 16 * 1024 * 1024, band: 16 * 1024 * 1024, thumb: 1024 * 1024 };
 const IMAGE_TYPES: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
 // 결과 파일(작업이 서명 PUT 주소로 올린다).
 export const OUTPUTS: Record<string, string> = { "pano.png": "image/png", "pano.jpg": "image/jpeg", "pano_small.jpg": "image/jpeg" };
@@ -79,11 +80,21 @@ async function runAerialDdl(sql: SqlFn) {
     finished_at timestamptz,
     deleted_at timestamptz
   )`);
+  await sql("ALTER TABLE aerial360_runs ADD COLUMN IF NOT EXISTS draft_id uuid, ADD COLUMN IF NOT EXISTS thumb_object text");
+  // 예전에는 만들기를 누르면 초안 줄이 그대로 완성본이 됐다. 그때 만든 것도 초안을 되살린다(id 를 정해 두어 두 번 돌아도 하나만 생긴다).
+  await sql(`WITH made AS (
+      SELECT * FROM aerial360_runs WHERE status <> 'draft' AND draft_id IS NULL AND deleted_at IS NULL AND jsonb_array_length(frames) > 0
+    ), copied AS (
+      INSERT INTO aerial360_runs (id, user_id, name, options, root, source_object, canvas_object, band_object, frames, status, created_at)
+      SELECT md5('draft:' || id::text)::uuid, user_id, name, options, root, source_object, canvas_object, band_object, frames, 'draft', created_at FROM made
+      ON CONFLICT (id) DO NOTHING
+    )
+    UPDATE aerial360_runs r SET draft_id = md5('draft:' || r.id::text)::uuid FROM made WHERE r.id = made.id`);
   await sql("CREATE INDEX IF NOT EXISTS idx_aerial360_runs_user ON aerial360_runs(user_id, created_at DESC)");
 }
 
 export function ensureAerialSchema(sql: SqlFn) {
-  return ensureSchemaOnce(sql, "aerial360_runs_v1", runAerialDdl);
+  return ensureSchemaOnce(sql, "aerial360_runs_v2", runAerialDdl);
 }
 
 export const isUuid = (value: unknown) => /^[0-9a-f-]{36}$/i.test(String(value || ""));
@@ -135,6 +146,8 @@ export function toDto(row: any) {
     label: String(row.label || ""),
     error: stale ? "aerial360_stale" : String(row.error || ""),
     options: row.options && typeof row.options === "object" ? row.options : {},
+    draftId: row.draft_id ? String(row.draft_id) : "",
+    hasThumb: !!row.thumb_object,
     hasSource: !!row.source_object,
     hasCanvas: !!row.canvas_object,
     frames: framesOf(row).map((f) => ({ id: String(f.id), status: String(f.status), band: f.band || null, notes: String(f.notes || ""), error: String(f.error || ""), chosen: !!row.frame_object && row.frame_object === f.object })),
@@ -149,6 +162,29 @@ export async function getRun(sql: SqlFn, userId: string, id: string) {
   if (!isUuid(id)) return null;
   const rows = await sql("SELECT * FROM aerial360_runs WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL LIMIT 1", [id, userId]);
   return rows[0] || null;
+}
+
+export const LIST_PAGE = 24;
+/** 내 보관함. draft = 틀까지 그린 초안, made = 만들기를 누른 완성본(멈춘 것은 뺀다). */
+export async function listRuns(sql: SqlFn, env: any, userId: string, kind: string, offset: number) {
+  const where = kind === "draft"
+    ? `status = 'draft' AND (frames @> '[{"status":"done"}]'::jsonb OR frames @> '[{"status":"processing"}]'::jsonb)`
+    : "status NOT IN ('draft','cancelled')";
+  const found = await sql(
+    `SELECT * FROM aerial360_runs WHERE user_id = $1 AND deleted_at IS NULL AND ${where} ORDER BY created_at DESC, id LIMIT ${LIST_PAGE + 1} OFFSET $2`,
+    [userId, Math.max(0, Math.trunc(Number(offset)) || 0)],
+  );
+  const rows = found.slice(0, LIST_PAGE);
+  if (kind === "draft") {
+    // 창을 닫은 사이 다 그려진 틀을 여기서도 거둔다(Atlas 결과 주소는 오래가지 않는다). 한 번에 셋까지.
+    let checked = 0;
+    for (let i = 0; i < rows.length && checked < 3; i += 1) {
+      if (!framesOf(rows[i]).some((f) => f.status === "processing")) continue;
+      rows[i] = await refreshFrames(sql, env, rows[i]);
+      checked += 1;
+    }
+  } else await closeStale(sql, env, rows);
+  return { runs: rows.map(toDto), more: found.length > LIST_PAGE };
 }
 
 export async function createRun(sql: SqlFn, args: { userId: string; rootFor: (id: string) => string; name: string; options: any }) {
@@ -166,13 +202,13 @@ export async function saveUpload(sql: SqlFn, env: any, row: any, kind: string, c
   if (row.status !== "draft") return { ok: false as const, status: 409, error: "aerial360_not_draft" };
   const type = String(contentType || "").split(";")[0].trim().toLowerCase();
   const ext = IMAGE_TYPES[type];
-  if (!ext || (kind !== "source" && type !== "image/png")) return { ok: false as const, status: 415, error: "aerial360_bad_image_type" };
+  if (!ext || (kind === "thumb" ? type !== "image/jpeg" : kind !== "source" && type !== "image/png")) return { ok: false as const, status: 415, error: "aerial360_bad_image_type" };
   if (!bytes.byteLength) return { ok: false as const, status: 400, error: "aerial360_empty_upload" };
   if (bytes.byteLength > UPLOAD_LIMITS[kind]) return { ok: false as const, status: 413, error: "aerial360_upload_too_large" };
-  if (kind !== "source" && framesOf(row).length) return { ok: false as const, status: 409, error: "aerial360_frames_exist" };
+  if ((kind === "canvas" || kind === "band") && framesOf(row).length) return { ok: false as const, status: 409, error: "aerial360_frames_exist" };
   const object = `${row.root}/${kind}.${ext}`;
   await putObject(env, object, type, bytes);
-  const column = kind === "source" ? "source_object" : kind === "canvas" ? "canvas_object" : "band_object";
+  const column = `${kind}_object`;   // kind 는 위에서 UPLOAD_LIMITS 로 걸렀다
   await sql(`UPDATE aerial360_runs SET ${column} = $3, updated_at = now() WHERE id = $1 AND user_id = $2`, [row.id, row.user_id, object]);
   return { ok: true as const, object };
 }
@@ -309,7 +345,7 @@ export async function closeStale(sql: SqlFn, env: any, rows: any[]) {
   }
 }
 
-/** 고른 틀로 GPU 작업을 띄운다. 한 사람당 한 번에 하나. */
+/** 고른 틀로 완성본을 만든다. 초안은 그대로 두고 새 줄을 만들어 GPU 작업을 띄운다. 한 사람당 한 번에 하나. */
 export async function startRun(sql: SqlFn, env: any, args: { userId: string; origin: string; row: any; frameId: string; fixNadir?: boolean }) {
   const row = args.row;
   if (row.status !== "draft") return { ok: false as const, status: 409, error: "aerial360_not_draft" };
@@ -320,20 +356,24 @@ export async function startRun(sql: SqlFn, env: any, args: { userId: string; ori
   const busy = active.find((r: any) => !isStale(r));
   if (busy) return { ok: false as const, status: 409, error: "aerial360_busy", run: toDto(busy) };
   const options = { ...(row.options || {}), notes: String(frame.notes || ""), fixNadir: args.fixNadir === true };
+  const id = crypto.randomUUID();
   const rows = await sql(
-    `UPDATE aerial360_runs SET status = 'queued', phase = 'start', step = 0, label = '', frame_object = $3, frame_band = $4::jsonb,
-       options = $5::jsonb, updated_at = now() WHERE id = $1 AND user_id = $2 AND status = 'draft' RETURNING *`,
-    [row.id, args.userId, frame.object, frame.band ? JSON.stringify(frame.band) : null, JSON.stringify(options)],
+    `INSERT INTO aerial360_runs (id, user_id, name, options, root, source_object, frames, frame_object, frame_band, thumb_object, draft_id, status)
+     SELECT $1::uuid, $2::text, $3::text, $4::jsonb, $5::text, $6::text, $7::jsonb, $8::text, $9::jsonb, $10::text, $11::uuid, 'queued'
+     WHERE NOT EXISTS (SELECT 1 FROM aerial360_runs WHERE user_id = $2::text AND status IN ('queued','running')) RETURNING *`,
+    [id, args.userId, String(row.name || ""), JSON.stringify(options), String(row.root).replace(/[^/]+$/, id), row.source_object, JSON.stringify([frame]),
+      frame.object, frame.band ? JSON.stringify(frame.band) : null, row.thumb_object || null, row.id],
   );
-  if (!rows[0]) return { ok: false as const, status: 409, error: "aerial360_not_draft" };
+  if (!rows[0]) return { ok: false as const, status: 409, error: "aerial360_busy" };
   try {
     const { token } = await issueSessionToken(args.userId, env, TOKEN_TTL_SEC, { persistent: false });
-    const execution = await runCloudRunJob(env, AERIAL_JOB, { runId: String(row.id), token, origin: args.origin, timeoutSec: AERIAL360_GPU.maxSec });
-    const updated = await sql("UPDATE aerial360_runs SET execution = $2 WHERE id = $1 RETURNING *", [row.id, execution]);
-    return { ok: true as const, run: toDto(updated[0] || rows[0]), jobId: RENDER_JOB_PREFIX + row.id };
+    const execution = await runCloudRunJob(env, AERIAL_JOB, { runId: id, token, origin: args.origin, timeoutSec: AERIAL360_GPU.maxSec });
+    const updated = await sql("UPDATE aerial360_runs SET execution = $2 WHERE id = $1 RETURNING *", [id, execution]);
+    return { ok: true as const, run: toDto(updated[0] || rows[0]), jobId: RENDER_JOB_PREFIX + id };
   } catch (error: any) {
     const message = String(error?.message || error || "aerial360_job_start_failed");
-    await sql("UPDATE aerial360_runs SET status = 'error', error = $2, finished_at = now(), updated_at = now() WHERE id = $1", [row.id, message.slice(0, 2000)]);
+    // 시작도 못 한 완성본은 보관함에 남기지 않는다(초안은 그대로 있어 바로 다시 누를 수 있다).
+    await sql("UPDATE aerial360_runs SET status = 'error', error = $2, finished_at = now(), updated_at = now(), deleted_at = now() WHERE id = $1", [id, message.slice(0, 2000)]);
     // 작업 번호를 돌려주지 않으면 크레딧 래퍼가 예약을 환불한다.
     return { ok: false as const, status: 500, error: message };
   }
@@ -430,6 +470,7 @@ export function fileObject(row: any, name: string): string {
   const n = String(name || "");
   if (n === "source") return String(row.source_object || "");
   if (n === "canvas") return String(row.canvas_object || "");
+  if (n === "thumb") return String(row.thumb_object || "");
   const m = n.match(/^frame-(\d{1,2})$/);
   if (m) {
     const f = framesOf(row)[Number(m[1]) - 1];

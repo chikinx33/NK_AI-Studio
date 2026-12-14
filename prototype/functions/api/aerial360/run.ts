@@ -1,14 +1,14 @@
 // /api/aerial360/run — 그림 한 장 → 360도 파노라마(Aerial360). 약속 문서: Aerial360 저장소 docs/NK연동.md.
 // 2026-12-11 엔케님 가격 승인(「56C로 공개」)으로 회원에게 열었다. 회원은 크레딧을 쓰고, 마스터·자원 공유 계정은 빼고 쓴다.
 //
-// GET                       → 내 목록(만든 것)
+// GET ?kind=draft|made&offset=… → 내 보관함(초안 / 완성본), 24개씩
 // GET ?id=…                 → 실행 하나(그리는 중인 틀은 이때 Atlas 에 묻는다)
 // GET ?id=…&job=1           → 작업이 자기 입력과 저장 주소를 읽는다
 // GET ?id=…&file=…          → 원본·틀·결과 파일(같은 출처로 내려 WebGL 이 쓴다)
-// POST ?id=…&upload=source|canvas|band (본문 = 그림 파일) → 틀을 그리기 전 올리기
+// POST ?id=…&upload=source|canvas|band|thumb (본문 = 그림 파일) → 틀을 그리기 전 올리기, 초안 썸네일
 // POST { action: "create", name, options }       → 새 실행(draft)
 // POST { action: "frame", runId, notes }         → 360도 틀 한 장 그리기(크레딧 aerial360_frame)
-// POST { action: "start", runId, frameId, fixNadir } → 고른 틀로 GPU 작업(크레딧 aerial360_render)
+// POST { action: "start", runId, frameId, fixNadir } → 고른 틀로 완성본을 새로 만든다. 초안은 남는다(크레딧 aerial360_render)
 // POST { action: "report", runId, … }            → 클라우드 작업의 보고
 // POST { action: "cancel", runId }               → 멈추기(돈 GPU 시간만 받는다)
 import { authorizeRequest } from "../_shared/auth.js";
@@ -18,7 +18,7 @@ import { buildUserRoot, sanitizeUserId } from "../_shared/storage";
 import { withCreditCharge } from "../_shared/credits";
 import { corsHeaders, getSql, send } from "../sound/_shared";
 import {
-  cancelRun, closeStale, createRun, ensureAerialSchema, fileObject, getRun, isUuid, jobInput, refreshFrames, reportRun,
+  cancelRun, closeStale, createRun, ensureAerialSchema, fileObject, getRun, isUuid, jobInput, listRuns, refreshFrames, reportRun,
   saveUpload, startRun, submitFrame, toDto,
 } from "./_engine";
 
@@ -49,12 +49,8 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
     const url = new URL(request.url);
     const id = String(url.searchParams.get("id") || "");
     if (!id) {
-      const rows = await ctx.sql(
-        "SELECT * FROM aerial360_runs WHERE user_id = $1 AND deleted_at IS NULL AND status <> 'draft' ORDER BY created_at DESC LIMIT 40",
-        [ctx.userId],
-      );
-      await closeStale(ctx.sql, env, rows);
-      return send({ runs: rows.map(toDto) }, 200, origin);
+      const kind = url.searchParams.get("kind") === "draft" ? "draft" : "made";
+      return send(await listRuns(ctx.sql, env, ctx.userId, kind, Number(url.searchParams.get("offset")) || 0), 200, origin);
     }
     let row = await getRun(ctx.sql, ctx.userId, id);
     if (!row) return send({ error: "not_found" }, 404, origin);
@@ -72,7 +68,7 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
       headers.set("Content-Type", res.headers.get("content-type") || "application/octet-stream");
       const length = res.headers.get("content-length");
       if (length) headers.set("Content-Length", length);
-      headers.set("Cache-Control", "private, max-age=3600");
+      headers.set("Cache-Control", file === "thumb" ? "private, no-cache" : "private, max-age=3600");
       return new Response(res.body, { status: 200, headers });
     }
     row = await refreshFrames(ctx.sql, env, row);

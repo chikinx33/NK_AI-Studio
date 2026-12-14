@@ -24,6 +24,9 @@
   const STATE = { queued: L('준비 중', 'Starting'), running: L('만드는 중', 'Making'), done: L('완성', 'Done'), error: L('실패', 'Failed'), cancelled: L('멈춤', 'Stopped') };
   // https://lucide.dev/icons/
   const ICON = {
+    draft: '<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/>',
+    globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+    close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     back: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
     upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>',
     download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
@@ -43,7 +46,6 @@
     run: null,          // 지금 보는 실행(서버 DTO)
     placedKey: '',      // S.run 의 캔버스를 만든 자리 값
     frameSel: '',
-    list: [],
     busy: false,
     pollT: 0,
     blobs: new Map(),   // `${runId}:${file}` → objectURL(틀·결과 썸네일)
@@ -317,7 +319,6 @@ void main(){
       S.frameSel = '';
       clearTimeout(S.pollT);
       history.replaceState(null, '', location.pathname);
-      $$('.card').forEach((c) => c.classList.remove('on'));
       setMode('place');
     } catch (e) {
       toast(L('그림을 읽지 못했어요', 'Could not read that picture'));
@@ -381,21 +382,40 @@ void main(){
     S.frameSel = id;
     update();
     try {
-      await showPano(run.id + ':frame-' + (i + 1), await fileBlob(run.id, 'frame-' + (i + 1)), f.band);
+      const blob = await fileBlob(run.id, 'frame-' + (i + 1));
+      await showPano(run.id + ':frame-' + (i + 1), blob, f.band);
+      if (S.run && S.run.id === run.id && S.frameSel === id) saveThumb(run.id, i + 1, blob).catch(() => {});
       if (mode !== 'view') { mode = 'view'; cam.yaw = 0; cam.pitch = 0; cam.fov = 90; }
       update();
     } catch (e) { toast(errText(e)); }
   }
+  // 보관함 썸네일: 지금 고른 틀을 작게 줄여 초안에 붙인다(틀 원본은 한 장에 5MB 라 목록에 그대로 쓰지 않는다).
+  const thumbed = new Map();   // 초안 id → 썸네일로 올린 틀 번호
+  async function saveThumb(runId, no, blob) {
+    if (thumbed.get(runId) === no) return S.blobs.get(runId + ':thumb');
+    const bmp = await bitmapOf(blob, 512);
+    const c = document.createElement('canvas');
+    c.width = bmp.width; c.height = bmp.height;
+    c.getContext('2d').drawImage(bmp, 0, 0);
+    bmp.close && bmp.close();
+    const jpg = await new Promise((ok, no2) => c.toBlob((b) => (b ? ok(b) : no2(new Error('canvas_blob'))), 'image/jpeg', 0.82));
+    thumbed.set(runId, no);
+    const url = URL.createObjectURL(jpg);
+    S.blobs.set(runId + ':thumb', url);
+    await call('POST', `?id=${runId}&upload=thumb`, null, jpg).catch(() => thumbed.delete(runId));
+    return url;
+  }
+  // 만들기: 초안은 그대로 남고, 서버가 완성본을 새로 만들어 돌려준다
   async function make() {
     if (S.busy || !S.run || !S.frameSel) return;
     S.busy = true;
     update();
     try {
       const r = await call('POST', '', { action: 'start', runId: S.run.id, frameId: S.frameSel, fixNadir: S.fixNadir, creditIdempotencyKey: rid() });
+      S.shown = r.run.id + ':frame-1';   // 보고 있던 틀이 그대로 완성본의 틀이다
+      history.replaceState(null, '', '?id=' + r.run.id);
       applyRun(r.run);
-      refreshList();
     } catch (e) {
-      if (e.data && e.data.run) refreshList();
       toast(errText(e), 5000);
     } finally {
       S.busy = false;
@@ -404,7 +424,7 @@ void main(){
   }
   async function cancel() {
     if (!S.run) return;
-    try { applyRun((await call('POST', '', { action: 'cancel', runId: S.run.id })).run); refreshList(); } catch (e) { toast(errText(e)); }
+    try { applyRun((await call('POST', '', { action: 'cancel', runId: S.run.id })).run); } catch (e) { toast(errText(e)); }
   }
 
   /* ── 상태 ── */
@@ -438,9 +458,8 @@ void main(){
     }
     if (run.status === 'done') {
       loadResult(run);
-      if (prev && active(prev)) { toast(L('다 만들었어요. 끌어서 둘러보세요', 'Done. Drag to look around')); refreshList(); }
+      if (prev && active(prev)) { toast(L('다 만들었어요. 끌어서 둘러보세요', 'Done. Drag to look around')); }
     }
-    if (prev && active(prev) && (run.status === 'error')) refreshList();
     if (active(run) && !S.shown.startsWith(run.id + ':')) {
       const i = run.frames.findIndex((f) => f.chosen);
       if (i >= 0) fileBlob(run.id, 'frame-' + (i + 1)).then((b) => showPano(run.id + ':frame-' + (i + 1), b, run.frames[i].band)).catch(() => {});
@@ -465,6 +484,8 @@ void main(){
     clearTimeout(S.pollT);
     try {
       const { run } = await call('GET', '?id=' + encodeURIComponent(id));
+      S.src = null;
+      hasSrc = 0;
       S.run = null;
       S.frameSel = '';
       S.placedKey = '';
@@ -474,27 +495,105 @@ void main(){
       mode = 'view';
       cam.yaw = 0; cam.pitch = 0; cam.fov = 90;
       applyRun(run);
-      $$('.card').forEach((c) => c.classList.toggle('on', c.dataset.id === id));
+      if (run.status === 'draft') await loadSource(run);
     } catch (e) { toast(errText(e)); }
   }
-  async function refreshList() {
-    try {
-      drawList((await call('GET', '')).runs || []);
-    } catch (e) { /* 목록은 다음에 다시 */ }
+  // 초안은 원본 그림과 자리 값까지 되살려, 이어서 틀을 다시 그리거나 자리를 바꿀 수 있게 한다
+  async function loadSource(run) {
+    const blob = await fileBlob(run.id, 'source');
+    const full = await createImageBitmap(blob);
+    const bmp = await bitmapOf(blob, Math.min(MAXTEX, 4096));
+    if (!S.run || S.run.id !== run.id || S.src) return;
+    S.src = { file: new File([blob], run.name || 'picture', { type: blob.type }), full, w: full.width, h: full.height, name: run.name || 'picture' };
+    upload('src', bmp);
+    hasSrc = 1;
+    const o = run.options || {}, last = run.frames[run.frames.length - 1];
+    S.hfov = Number(o.hfov) || 70;
+    S.pitch = Number.isFinite(Number(o.pitch)) ? Number(o.pitch) : -20;
+    S.notes = String((last && last.notes) || o.notes || '');
+    $('#pitch').value = S.pitch; $('#pitchv').textContent = S.pitch + '°';
+    $('#hfov').value = S.hfov; $('#hfovv').textContent = S.hfov + '°';
+    $('#notes').value = S.notes;
+    S.placedKey = placeKey();
+    update();
   }
-  function drawList(runs) {
-    S.list = runs;
-    const box = $('#list');
-    box.innerHTML = S.list.length ? '' : `<div class="empty-list">${L('아직 만든 360도가 없어요', 'No panoramas yet')}</div>`;
-    for (const r of S.list) {
-      const b = document.createElement('button');
-      b.className = 'card' + (S.run && S.run.id === r.id ? ' on' : '');
-      b.dataset.id = r.id;
-      b.innerHTML = `<span class="th"></span><span><b>${esc(r.name || L('이름 없음', 'Untitled'))}</b><small class="${esc(r.status)}">${esc(STATE[r.status] || r.status)}</small></span>`;
-      b.onclick = () => openRun(r.id);
-      box.append(b);
-      if (r.status === 'done') fileUrl(r.id, 'pano_small.jpg').then((u) => { $('.th', b).style.backgroundImage = `url(${u})`; }).catch(() => {});
+
+  /* ── 보관함 팝업: 초안(틀까지) / 완성본 ── */
+  const lib = { kind: 'made', runs: [], sel: '', more: false, seq: 0, eye: null };
+  const LIB = {
+    draft: { title: L('초안', 'Drafts'), empty: L('아직 초안이 없어요', 'No drafts yet') },
+    made: { title: L('완성본', 'Finished'), empty: L('아직 완성본이 없어요', 'Nothing finished yet') },
+  };
+  function openLib(kind) {
+    lib.kind = kind;
+    lib.runs = [];
+    lib.sel = '';
+    $('#libTitle').textContent = LIB[kind].title;
+    $('#libGrid').innerHTML = '';
+    if (lib.eye) lib.eye.disconnect();
+    // 화면에 들어온 칸만 썸네일을 받는다
+    lib.eye = new IntersectionObserver((es) => es.forEach((e) => {
+      if (!e.isIntersecting) return;
+      lib.eye.unobserve(e.target);
+      const run = lib.runs.find((r) => r.id === e.target.dataset.id);
+      if (run) thumbUrl(run).then((u) => { if (u) $('.th', e.target).style.backgroundImage = `url(${u})`; }).catch(() => {});
+    }), { root: $('#libBody'), rootMargin: '200px' });
+    if (!$('#lib').open) $('#lib').showModal();
+    loadLib();
+  }
+  async function thumbUrl(run) {
+    if (run.status === 'done') return fileUrl(run.id, 'pano_small.jpg');
+    if (S.blobs.has(run.id + ':thumb') || run.hasThumb) return fileUrl(run.id, 'thumb');
+    const no = run.frames.map((f) => f.status).lastIndexOf('done') + 1;
+    if (!no) return '';
+    const blob = await fileBlob(run.id, 'frame-' + no);
+    return run.status === 'draft' ? saveThumb(run.id, no, blob) : URL.createObjectURL(blob);
+  }
+  async function loadLib() {
+    const seq = ++lib.seq;
+    const msg = $('#libMsg'), more = $('#libMore');
+    more.hidden = true;
+    msg.hidden = false;
+    msg.textContent = L('불러오는 중…', 'Loading…');
+    libPick(lib.sel);
+    try {
+      const j = await call('GET', `?kind=${lib.kind}&offset=${lib.runs.length}`);
+      if (seq !== lib.seq) return;
+      const fresh = (j.runs || []).filter((r) => !lib.runs.some((o) => o.id === r.id));
+      lib.runs.push(...fresh);
+      for (const r of fresh) libCard(r);
+      msg.hidden = lib.runs.length > 0;
+      msg.textContent = LIB[lib.kind].empty;
+      more.hidden = !j.more;
+    } catch (e) {
+      if (seq !== lib.seq) return;
+      msg.textContent = errText(e);
+      more.hidden = false;
     }
+  }
+  function libCard(r) {
+    const b = document.createElement('button');
+    b.className = 'card';
+    b.dataset.id = r.id;
+    b.setAttribute('aria-pressed', 'false');
+    const when = r.createdAt ? new Date(r.createdAt).toLocaleString(en ? 'en-US' : 'ko-KR', { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+    const drawing = r.status === 'draft' && !r.frames.some((f) => f.status === 'done');
+    const state = drawing ? L('틀 그리는 중', 'Drawing') : r.status === 'draft' || r.status === 'done' ? '' : STATE[r.status] || '';
+    b.innerHTML = `<span class="th">${state ? `<em class="${esc(r.status)}">${esc(state)}</em>` : ''}</span><b>${esc(r.name || L('이름 없음', 'Untitled'))}</b><small>${esc(when)}</small>`;
+    b.onclick = () => libPick(r.id);
+    b.ondblclick = () => libOpen();
+    $('#libGrid').append(b);
+    lib.eye.observe(b);
+  }
+  function libPick(id) {
+    lib.sel = id;
+    $$('#libGrid .card').forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.id === id)));
+    $('#libOpen').disabled = !id;
+  }
+  function libOpen() {
+    if (!lib.sel) return;
+    $('#lib').close();
+    openRun(lib.sel);
   }
 
   /* ── 화면 ── */
@@ -504,8 +603,10 @@ void main(){
   <aside id="side">
     <header><a href="/app" title="${L('NKStudio로', 'Back to NKStudio')}">${ic('back')}</a><b>${L('360 배경', '360 Background')}</b></header>
     <label id="drop"><input id="file" type="file" accept="image/png,image/jpeg,image/webp" hidden>${ic('upload')}<strong>${L('그림 올리기', 'Upload a picture')}</strong><small>${L('눌러서 고르거나 끌어다 놓기', 'Click or drop here')}</small></label>
-    <h2>${L('내 360', 'My panoramas')}</h2>
-    <div id="list"></div>
+    <nav id="menu">
+      <button id="openDrafts">${ic('draft')}${L('초안', 'Drafts')}</button>
+      <button id="openMade">${ic('globe')}${L('완성본', 'Finished')}</button>
+    </nav>
   </aside>
   <main id="stage">
     <canvas id="view"></canvas>
@@ -552,6 +653,7 @@ void main(){
       </div>
       <div id="madeLine" class="note" hidden></div>
       <div id="err" class="err" hidden></div>
+      <button id="toDraft" class="btn wide" hidden>${ic('draft')}${L('초안으로 돌아가기', 'Back to the draft')}</button>
     </section>
     <section id="s4">
       <h3><i>4</i>${L('내려받기', 'Download')}</h3>
@@ -563,7 +665,19 @@ void main(){
     </section>
   </section>
 </div>
+<dialog id="lib" aria-labelledby="libTitle">
+  <header><b id="libTitle"></b><button id="libClose" title="${L('닫기', 'Close')}" aria-label="${L('닫기', 'Close')}">${ic('close')}</button></header>
+  <div id="libBody"><p id="libMsg" class="note"></p><div id="libGrid"></div><button id="libMore" class="btn wide" hidden>${L('더 보기', 'Show more')}</button></div>
+  <footer><button id="libOpen" class="btn hot" disabled>${L('열기', 'Open')}</button></footer>
+</dialog>
 <div id="toast" hidden></div>`;
+    $('#openDrafts').onclick = () => openLib('draft');
+    $('#openMade').onclick = () => openLib('made');
+    $('#libClose').onclick = () => $('#lib').close();
+    $('#lib').onclick = (e) => { if (e.target.id === 'lib') $('#lib').close(); };   // 바깥을 누르면 닫는다
+    $('#libMore').onclick = loadLib;
+    $('#libOpen').onclick = libOpen;
+    $('#toDraft').onclick = () => { if (S.run && S.run.draftId) openRun(S.run.draftId); };
     $('#file').onchange = (e) => { pickFile(e.target.files[0]); e.target.value = ''; };
     const drop = $('#drop');
     for (const el of [drop, $('#stage')]) {
@@ -590,7 +704,7 @@ void main(){
     $('#spin').onclick = () => { spin = !spin; $('#spin').setAttribute('aria-pressed', String(spin)); };
     $('#full').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $('#stage').requestFullscreen());
     addEventListener('keydown', (e) => {
-      if (e.target.matches('input, textarea')) return;
+      if (e.target.matches('input, textarea') || $('#lib').open) return;
       if (e.key === 'Home' || e.key === '0') { defaultView(); return; }
       const step = { ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, 5], ArrowDown: [0, -5] }[e.key];
       if (step) { cam.yaw += step[0]; cam.pitch = Math.max(-89.9, Math.min(89.9, cam.pitch + step[1])); dirty = true; }
@@ -688,6 +802,7 @@ void main(){
     err.hidden = !(r && (r.status === 'error' || r.status === 'cancelled'));
     if (r && r.status === 'cancelled') err.textContent = L('멈췄어요', 'Stopped');
     else if (r && r.status === 'error') err.textContent = r.error === 'aerial360_stale' ? L('작업 소식이 끊겼어요. 다시 만들어 주세요', 'Lost contact with the job. Please try again') : L('만들지 못했어요', 'Could not finish') + (r.error ? ` (${r.error.slice(0, 120)})` : '');
+    $('#toDraft').hidden = err.hidden || !r.draftId;
     const w = r && r.output && Number(r.output.width);
     $('#dlInfo').textContent = w ? `${w}×${w / 2}` : '';
     dirty = true;
@@ -702,11 +817,10 @@ void main(){
       return;
     }
     // 공개 전에는 서버가 마스터·마스터 자원 공유 계정만 받는다(403 이면 막는다)
-    call('GET', '').then((j) => {
+    call('GET', '?kind=made').then(() => {
       shell();
       initGL();
       update();
-      drawList(j.runs || []);
       const id = new URLSearchParams(location.search).get('id');
       if (id) openRun(id);
     }, (e) => {
